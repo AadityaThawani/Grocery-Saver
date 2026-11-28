@@ -76,7 +76,9 @@ const OfferCell = ({
           <span>WAF Blocked</span>
         </div>
         <p className="text-[11px] opacity-80 mt-0.5 line-clamp-2">
-          Run locally or set proxy
+          {offer.source === "browser_extension" || offer.source === "browser_direct"
+            ? "Blocked on your network"
+            : "Enable My IP extension"}
         </p>
       </div>
     );
@@ -491,6 +493,17 @@ const PriceComparisonTable = ({
                         : `${summary.matched_items}/${summary.total_items} matched`
                       : "Pending"}
                   </p>
+                  {summary && summary.status !== "blocked" && (
+                    <p className="text-[10px] font-medium text-primary/80 mt-0.5">
+                      {summary.source === "browser_extension"
+                        ? "via Your IP (Extension)"
+                        : summary.source === "browser_direct"
+                          ? "via Your IP (Direct)"
+                          : summary.source === "cache"
+                            ? "via Server Cache"
+                            : "via Server"}
+                    </p>
+                  )}
                 </div>
               );
             })}

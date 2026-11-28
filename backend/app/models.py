@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 
 StoreId = Literal["sainsburys", "waitrose", "tesco", "lidl", "aldi", "ocado"]
 ScrapeStatus = Literal["live", "cached", "blocked", "error"]
+FetchSource = Literal["server", "cache", "browser_direct", "browser_extension"]
 
 ALL_STORES: tuple[StoreId, ...] = (
     "sainsburys",
@@ -101,11 +102,21 @@ class ScrapedProduct(BaseModel):
 class StoreSearchResult(BaseModel):
     store: StoreId
     status: ScrapeStatus
+    source: FetchSource = "server"
     message: str | None = None
     products: list[ScrapedProduct] = Field(default_factory=list)
     fetched_at: str = Field(
         default_factory=lambda: datetime.now(timezone.utc).isoformat()
     )
+
+
+class ParseRawRequest(BaseModel):
+    store: StoreId
+    query: str = Field(min_length=1, max_length=120)
+    body: str = Field(max_length=5_000_000)
+    source: Literal["browser_direct", "browser_extension"] = "browser_extension"
+    limit: int = Field(default=8, ge=1, le=20)
+    cache_result: bool = False
 
 
 class SearchResponse(BaseModel):
@@ -125,11 +136,15 @@ class CompareRequest(BaseModel):
     items: list[BasketItemRequest]
     stores: list[StoreId] = Field(default_factory=lambda: list(ALL_STORES))
     use_loyalty_prices: bool = True
+    client_store_results: dict[str, dict[StoreId, StoreSearchResult]] = Field(
+        default_factory=dict
+    )
 
 
 class ComparedStoreOffer(BaseModel):
     store: StoreId
     status: ScrapeStatus
+    source: FetchSource = "server"
     message: str | None = None
     matched_product: ScrapedProduct | None = None
     alternatives: list[ScrapedProduct] = Field(default_factory=list)
@@ -153,6 +168,7 @@ class StoreBasketSummary(BaseModel):
     total_items: int
     complete: bool
     status: ScrapeStatus
+    source: FetchSource = "server"
 
 
 class CompareResponse(BaseModel):

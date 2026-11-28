@@ -74,6 +74,7 @@ class SQLiteCache:
             return StoreSearchResult(
                 store=store,
                 status="cached",
+                source="cache",
                 products=products,
                 fetched_at=row["fetched_at"],
             )

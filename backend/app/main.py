@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 from typing import Annotated
 
-from fastapi import FastAPI, Query
+from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 
 from app.cache import cache
 from app.config import settings
@@ -15,20 +17,24 @@ from app.models import (
     ComparedStoreOffer,
     CompareRequest,
     CompareResponse,
+    FetchSource,
+    ParseRawRequest,
     ScrapeStatus,
     SearchResponse,
     StoreBasketSummary,
     StoreId,
     StoreMeta,
+    StoreSearchResult,
 )
-from app.scrapers.registry import search_all_stores
+from app.scrapers.registry import parse_raw_store_payload, search_all_stores
 
 app = FastAPI(
     title="Grocery Saver API",
-    version="2.0.0",
+    version="2.1.0",
     description=(
         "Real-time UK supermarket price comparison API supporting "
-        "Sainsbury's, Waitrose, Tesco, Lidl, Aldi, and Ocado."
+        "Sainsbury's, Waitrose, Tesco, Lidl, Aldi, and Ocado — "
+        "with both server-side scraping and client-side (user-IP) payload parsing."
     ),
 )
 
@@ -78,6 +84,19 @@ async def search_products(
     return SearchResponse(query=q.strip(), stores=by_store, suggestions=suggestions)
 
 
+@app.post("/api/parse-raw", response_model=StoreSearchResult)
+async def parse_raw_payload(payload: ParseRawRequest) -> StoreSearchResult:
+    """Parse raw JSON/HTML fetched directly from the user's browser IP."""
+    return parse_raw_store_payload(
+        store=payload.store,
+        query=payload.query,
+        body=payload.body,
+        source=payload.source,
+        limit=payload.limit,
+        cache_result=payload.cache_result,
+    )
+
+
 @app.post("/api/compare", response_model=CompareResponse)
 async def compare_basket(payload: CompareRequest) -> CompareResponse:
     target_stores: list[StoreId] = payload.stores or list(ALL_STORES)
@@ -91,6 +110,7 @@ async def compare_basket(payload: CompareRequest) -> CompareResponse:
                 total_items=0,
                 complete=True,
                 status="live",
+                source="server",
             )
             for s in target_stores
         }
@@ -103,20 +123,36 @@ async def compare_basket(payload: CompareRequest) -> CompareResponse:
             potential_savings=0.0,
         )
 
-    # Search all unique item queries concurrently
-    unique_queries = list(dict.fromkeys(item.query.strip() for item in payload.items))
-    search_tasks = [
-        search_all_stores(query=q, stores=target_stores, limit=6) for q in unique_queries
-    ]
-    search_results = await asyncio.gather(*search_tasks)
-    query_to_store_results = {
-        q: res[0] for q, res in zip(unique_queries, search_results)
+    # Normalize lookup for client-supplied (user-IP) results
+    client_lookup: dict[str, dict[StoreId, StoreSearchResult]] = {
+        k.strip().lower(): v for k, v in payload.client_store_results.items()
     }
+
+    unique_queries = list(dict.fromkeys(item.query.strip() for item in payload.items))
+    query_to_store_results: dict[str, dict[StoreId, StoreSearchResult]] = {}
+
+    # Only hit backend scrapers for stores not already supplied by the user's browser
+    backend_tasks: list[tuple[str, asyncio.Task[tuple[dict[StoreId, StoreSearchResult], list]]]] = []
+    for q in unique_queries:
+        supplied = client_lookup.get(q.lower(), {})
+        query_to_store_results[q] = dict(supplied)
+        missing_stores = [s for s in target_stores if s not in supplied]
+        if missing_stores:
+            task = asyncio.create_task(
+                search_all_stores(query=q, stores=missing_stores, limit=6)
+            )
+            backend_tasks.append((q, task))
+
+    if backend_tasks:
+        results = await asyncio.gather(*(t for _, t in backend_tasks))
+        for (q, _), (store_map, _) in zip(backend_tasks, results):
+            query_to_store_results[q].update(store_map)
 
     compared_items: list[ComparedBasketItem] = []
     store_totals: dict[StoreId, float] = {s: 0.0 for s in target_stores}
     store_matched_counts: dict[StoreId, int] = {s: 0 for s in target_stores}
     store_statuses: dict[StoreId, ScrapeStatus] = {s: "live" for s in target_stores}
+    store_sources: dict[StoreId, FetchSource] = {s: "server" for s in target_stores}
     split_total = 0.0
     split_matched = 0
 
@@ -131,11 +167,15 @@ async def compare_basket(payload: CompareRequest) -> CompareResponse:
 
         for store_id in target_stores:
             store_res = store_map[store_id]
-            # Track worst status per store across basket
             if store_res.status in ("blocked", "error"):
                 store_statuses[store_id] = store_res.status
             elif store_res.status == "cached" and store_statuses[store_id] == "live":
                 store_statuses[store_id] = "cached"
+
+            if store_res.source in ("browser_extension", "browser_direct"):
+                store_sources[store_id] = store_res.source
+            elif store_res.source == "cache" and store_sources[store_id] == "server":
+                store_sources[store_id] = "cache"
 
             products = store_res.products
             selected_id = basket_item.selected_product_ids.get(store_id)
@@ -167,6 +207,7 @@ async def compare_basket(payload: CompareRequest) -> CompareResponse:
             offers[store_id] = ComparedStoreOffer(
                 store=store_id,
                 status=store_res.status,
+                source=store_res.source,
                 message=store_res.message,
                 matched_product=matched,
                 alternatives=products[:6],
@@ -201,9 +242,9 @@ async def compare_basket(payload: CompareRequest) -> CompareResponse:
             total_items=total_items,
             complete=(matched_cnt == total_items and total_items > 0),
             status=store_statuses[store_id],
+            source=store_sources[store_id],
         )
 
-    # Best single store: prefer complete baskets first; otherwise highest match count then lowest total
     stores_with_matches = [s for s in target_stores if summaries[s].matched_items > 0]
     best_single_store: StoreId | None = None
     if stores_with_matches:
@@ -212,7 +253,6 @@ async def compare_basket(payload: CompareRequest) -> CompareResponse:
             key=lambda s: (-summaries[s].matched_items, summaries[s].total),
         )
 
-    # Potential savings: compare most expensive vs cheapest among stores with the best coverage
     potential_savings = 0.0
     if best_single_store is not None:
         max_coverage = summaries[best_single_store].matched_items
@@ -241,12 +281,7 @@ async def clear_cache() -> dict[str, int]:
 
 
 # --- Serve the built frontend (single-port deployment) ---
-from pathlib import Path as _Path  # noqa: E402
-
-from fastapi import HTTPException  # noqa: E402
-from fastapi.responses import FileResponse  # noqa: E402
-
-_DIST = _Path(__file__).resolve().parent.parent.parent / "dist"
+_DIST = Path(__file__).resolve().parent.parent.parent / "dist"
 
 
 if _DIST.is_dir():

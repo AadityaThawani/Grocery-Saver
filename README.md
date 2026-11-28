@@ -13,10 +13,20 @@ Standalone UK supermarket price comparison web app powered by a **Python FastAPI
 
 ## Features
 
-- Real-time concurrent scraping via FastAPI (`httpx` HTTP/2 + BeautifulSoup4) with SQLite TTL caching (6-hour default TTL)
+- **User-IP Fetching Mode**:
+  - **Direct Browser IP**: Fetches CORS-open stores (Lidl) straight from the user's browser IP—zero backend rate-limiting.
+  - **Companion Browser Extension (`extension/`)**: A lightweight Manifest V3 extension that lets the user's browser fetch all 6 supermarkets directly from their own residential IP (with `credentials: "omit"` so no personal store cookies are ever sent) and hands raw responses to `POST /api/parse-raw` for normalization.
+- Real-time concurrent scraping fallback via FastAPI (`httpx` HTTP/2 + BeautifulSoup4) with SQLite TTL caching (6-hour default TTL)
 - Honest per-store status reporting (`Live`, `Cached`, `WAF Blocked`, `Error`) — never falls back to fake/random prices
 - Unit-price normalization (`£/kg`, `£/L`) and store-brand stripping for cross-store matching
 - Loyalty price toggle, item quantity steppers, manual product swap per store, best single-store vs. split-basket savings, and `localStorage` basket persistence
+
+## Enabling All 6 Stores via Your Own IP (Companion Extension)
+
+1. Open `chrome://extensions` (Chrome, Edge, Brave, or Arc).
+2. Enable **Developer mode** (top right).
+3. Click **Load unpacked** and select the `extension/` directory in this repo.
+4. Refresh the Grocery Saver web app — the controls bar will show **Your IP: All 6 Stores**.
 
 ## Running Locally
 

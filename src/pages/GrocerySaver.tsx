@@ -13,13 +13,20 @@ import {
   ScrapedProduct,
   ScrapeStatus,
   StoreId,
+  StoreSearchResult,
   clearServerCache,
   compareBasket,
   fetchHealth,
 } from "@/lib/api";
+import {
+  clearClientCache,
+  detectCompanionExtension,
+  fetchStoresFromUserIp,
+} from "@/lib/clientFetcher";
 
 const STORAGE_KEY_BASKET = "grocery_saver_basket_v2";
 const STORAGE_KEY_STORES = "grocery_saver_stores_v2";
+const STORAGE_KEY_USER_IP = "grocery_saver_use_user_ip_v1";
 
 function loadSavedBasket(): BasketItem[] {
   try {
@@ -44,11 +51,23 @@ function loadSavedStores(): StoreId[] {
   }
 }
 
+function loadSavedUseUserIp(): boolean {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_USER_IP);
+    if (raw === null) return true;
+    return raw === "true";
+  } catch {
+    return true;
+  }
+}
+
 const GrocerySaver = () => {
   const [basket, setBasket] = useState<BasketItem[]>(loadSavedBasket);
   const [activeStores, setActiveStores] = useState<StoreId[]>(loadSavedStores);
   const [useLoyaltyPrices, setUseLoyaltyPrices] = useState(true);
   const [showUnitPrices, setShowUnitPrices] = useState(true);
+  const [useUserIp, setUseUserIp] = useState<boolean>(loadSavedUseUserIp);
+  const [extensionVersion, setExtensionVersion] = useState<string | null>(null);
   const [comparison, setComparison] = useState<CompareResponse | null>(null);
   const [isComparing, setIsComparing] = useState(false);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -57,7 +76,31 @@ const GrocerySaver = () => {
   const [refreshCounter, setRefreshCounter] = useState(0);
   const { toast } = useToast();
 
-  // Persist basket and active stores
+  const checkExtension = useCallback(async (notify = false) => {
+    const version = await detectCompanionExtension();
+    setExtensionVersion(version);
+    if (notify) {
+      toast({
+        title: version ? "Extension connected" : "Extension not detected",
+        description: version
+          ? `Grocery Saver Local IP Fetcher v${version} is active for all 6 stores.`
+          : "Load the extension/ folder in chrome://extensions, then refresh or recheck.",
+      });
+    }
+  }, [toast]);
+
+  // Detect companion extension on mount and when bridge announces itself
+  useEffect(() => {
+    void checkExtension(false);
+    const onReady = (event: Event) => {
+      const detail = (event as CustomEvent<{ version?: string }>).detail;
+      setExtensionVersion(detail?.version ?? "detected");
+    };
+    window.addEventListener("grocery-saver-extension-ready", onReady);
+    return () => window.removeEventListener("grocery-saver-extension-ready", onReady);
+  }, [checkExtension]);
+
+  // Persist user preferences and basket
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEY_BASKET, JSON.stringify(basket));
@@ -74,6 +117,14 @@ const GrocerySaver = () => {
     }
   }, [activeStores]);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY_USER_IP, String(useUserIp));
+    } catch {
+      // ignore
+    }
+  }, [useUserIp]);
+
   // Check FastAPI backend health on mount
   useEffect(() => {
     const controller = new AbortController();
@@ -89,7 +140,7 @@ const GrocerySaver = () => {
     return () => controller.abort();
   }, []);
 
-  // Re-run comparison whenever basket, stores, loyalty toggle, or manual refresh changes
+  // Re-run comparison whenever basket, stores, loyalty toggle, User-IP mode, extension status, or manual refresh changes
   useEffect(() => {
     if (basket.length === 0 || activeStores.length === 0) {
       setComparison(null);
@@ -101,26 +152,57 @@ const GrocerySaver = () => {
     setIsComparing(true);
     setApiError(null);
 
-    compareBasket(basket, activeStores, useLoyaltyPrices, controller.signal)
-      .then((res) => {
+    const runCompare = async () => {
+      try {
+        const clientStoreResults: Record<
+          string,
+          Partial<Record<StoreId, StoreSearchResult>>
+        > = {};
+
+        if (useUserIp) {
+          const uniqueQueries = Array.from(
+            new Set(basket.map((item) => item.query.trim()))
+          );
+          const fetchedPairs = await Promise.all(
+            uniqueQueries.map(async (q) => {
+              const res = await fetchStoresFromUserIp(q, activeStores, {
+                hasExtension: Boolean(extensionVersion),
+                limit: 6,
+                signal: controller.signal,
+              });
+              return [q, res] as const;
+            })
+          );
+          for (const [q, res] of fetchedPairs) {
+            if (Object.keys(res).length > 0) {
+              clientStoreResults[q] = res;
+            }
+          }
+        }
+
+        const res = await compareBasket(basket, activeStores, useLoyaltyPrices, {
+          clientStoreResults,
+          signal: controller.signal,
+        });
         setComparison(res);
         setApiOnline(true);
-      })
-      .catch((err) => {
+      } catch (err) {
         if ((err as Error).name === "AbortError") return;
         setApiOnline(false);
         setApiError(
           "Could not reach the FastAPI scraper backend. Start it with `uvicorn app.main:app --reload` inside `backend/`."
         );
-      })
-      .finally(() => {
+      } finally {
         if (!controller.signal.aborted) {
           setIsComparing(false);
         }
-      });
+      }
+    };
+
+    void runCompare();
 
     return () => controller.abort();
-  }, [basket, activeStores, useLoyaltyPrices, refreshCounter]);
+  }, [basket, activeStores, useLoyaltyPrices, useUserIp, extensionVersion, refreshCounter]);
 
   const handleAddProduct = useCallback(
     (rawQuery: string, initialProduct?: ScrapedProduct) => {
@@ -224,6 +306,7 @@ const GrocerySaver = () => {
   const handleRefreshCache = useCallback(async () => {
     setIsRefreshing(true);
     try {
+      clearClientCache();
       await clearServerCache();
       setRefreshCounter((c) => c + 1);
       toast({
@@ -274,10 +357,12 @@ const GrocerySaver = () => {
           </Alert>
         )}
 
-        {/* Search & Quick Add (Receipt Scanner intentionally hidden for future integration) */}
+        {/* Search & Quick Add */}
         <section aria-label="Add products to basket">
           <ProductInput
             activeStores={activeStores}
+            useUserIp={useUserIp}
+            hasExtension={Boolean(extensionVersion)}
             onAddProduct={handleAddProduct}
           />
         </section>
@@ -289,10 +374,14 @@ const GrocerySaver = () => {
             storeStatuses={storeStatuses}
             useLoyaltyPrices={useLoyaltyPrices}
             showUnitPrices={showUnitPrices}
+            useUserIp={useUserIp}
+            extensionVersion={extensionVersion}
             isRefreshing={isRefreshing}
             onToggleStore={handleToggleStore}
             onToggleLoyalty={setUseLoyaltyPrices}
             onToggleUnitPrices={setShowUnitPrices}
+            onToggleUserIp={setUseUserIp}
+            onRecheckExtension={() => void checkExtension(true)}
             onRefreshCache={handleRefreshCache}
           />
         </section>
@@ -318,8 +407,9 @@ const GrocerySaver = () => {
         <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-7xl flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-muted-foreground">
           <p>Grocery Saver — Independent UK Supermarket Price Comparison</p>
           <p>
-            Prices are fetched directly from retailer endpoints and cached for up to 6
-            hours. Always verify final checkout prices on the retailer&apos;s site.
+            Prices are fetched from retailer endpoints (via your browser IP when enabled,
+            or cached on the server). Always verify final checkout prices on the
+            retailer&apos;s site.
           </p>
         </div>
       </footer>

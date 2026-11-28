@@ -1,6 +1,7 @@
-import { RefreshCw, Tag, Scale } from "lucide-react";
+import { RefreshCw, Tag, Scale, Globe } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
+import UserIpSetupDialog from "@/components/UserIpSetupDialog";
 import {
   ALL_STORE_IDS,
   STORE_META,
@@ -13,10 +14,14 @@ interface StoreControlsBarProps {
   storeStatuses: Partial<Record<StoreId, ScrapeStatus>>;
   useLoyaltyPrices: boolean;
   showUnitPrices: boolean;
+  useUserIp: boolean;
+  extensionVersion: string | null;
   isRefreshing: boolean;
   onToggleStore: (store: StoreId) => void;
   onToggleLoyalty: (value: boolean) => void;
   onToggleUnitPrices: (value: boolean) => void;
+  onToggleUserIp: (value: boolean) => void;
+  onRecheckExtension: () => void;
   onRefreshCache: () => void;
 }
 
@@ -32,15 +37,19 @@ const StoreControlsBar = ({
   storeStatuses,
   useLoyaltyPrices,
   showUnitPrices,
+  useUserIp,
+  extensionVersion,
   isRefreshing,
   onToggleStore,
   onToggleLoyalty,
   onToggleUnitPrices,
+  onToggleUserIp,
+  onRecheckExtension,
   onRefreshCache,
 }: StoreControlsBarProps) => {
   return (
-    <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 py-3.5 px-4 bg-card border border-border rounded-xl">
-      {/* Supermarket Toggles */}
+    <div className="space-y-3 py-3.5 px-4 bg-card border border-border rounded-xl">
+      {/* Row 1: Supermarket Toggles */}
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mr-1">
           Stores
@@ -84,41 +93,62 @@ const StoreControlsBar = ({
         })}
       </div>
 
-      {/* Pricing Options & Cache Refresh */}
-      <div className="flex flex-wrap items-center gap-4 pt-2 lg:pt-0 border-t lg:border-t-0 border-border">
-        <label className="flex items-center gap-2 text-xs font-medium text-foreground cursor-pointer select-none">
-          <Switch
-            checked={useLoyaltyPrices}
-            onCheckedChange={onToggleLoyalty}
-            aria-label="Use loyalty card prices"
-          />
-          <Tag className="h-3.5 w-3.5 text-primary" />
-          <span>Loyalty Prices</span>
-        </label>
+      {/* Row 2: Pricing Options, User-IP Mode & Cache Refresh */}
+      <div className="flex flex-wrap items-center justify-between gap-3 pt-2.5 border-t border-border">
+        <div className="flex flex-wrap items-center gap-4">
+          <label className="flex items-center gap-2 text-xs font-medium text-foreground cursor-pointer select-none">
+            <Switch
+              checked={useUserIp}
+              onCheckedChange={onToggleUserIp}
+              aria-label="Fetch via your browser IP"
+            />
+            <Globe className="h-3.5 w-3.5 text-primary" />
+            <span>Use My IP</span>
+          </label>
 
-        <label className="flex items-center gap-2 text-xs font-medium text-foreground cursor-pointer select-none">
-          <Switch
-            checked={showUnitPrices}
-            onCheckedChange={onToggleUnitPrices}
-            aria-label="Show unit prices"
-          />
-          <Scale className="h-3.5 w-3.5 text-muted-foreground" />
-          <span>Unit Prices</span>
-        </label>
+          {useUserIp && (
+            <UserIpSetupDialog
+              extensionVersion={extensionVersion}
+              onRecheck={onRecheckExtension}
+            />
+          )}
+        </div>
 
-        <Button
-          type="button"
-          variant="outline"
-          size="sm"
-          onClick={onRefreshCache}
-          disabled={isRefreshing}
-          className="h-8 text-xs"
-        >
-          <RefreshCw
-            className={`h-3.5 w-3.5 mr-1.5 ${isRefreshing ? "animate-spin" : ""}`}
-          />
-          Refresh Prices
-        </Button>
+        <div className="flex flex-wrap items-center gap-4">
+          <label className="flex items-center gap-2 text-xs font-medium text-foreground cursor-pointer select-none">
+            <Switch
+              checked={useLoyaltyPrices}
+              onCheckedChange={onToggleLoyalty}
+              aria-label="Use loyalty card prices"
+            />
+            <Tag className="h-3.5 w-3.5 text-primary" />
+            <span>Loyalty Prices</span>
+          </label>
+
+          <label className="flex items-center gap-2 text-xs font-medium text-foreground cursor-pointer select-none">
+            <Switch
+              checked={showUnitPrices}
+              onCheckedChange={onToggleUnitPrices}
+              aria-label="Show unit prices"
+            />
+            <Scale className="h-3.5 w-3.5 text-muted-foreground" />
+            <span>Unit Prices</span>
+          </label>
+
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={onRefreshCache}
+            disabled={isRefreshing}
+            className="h-8 text-xs"
+          >
+            <RefreshCw
+              className={`h-3.5 w-3.5 mr-1.5 ${isRefreshing ? "animate-spin" : ""}`}
+            />
+            Refresh Prices
+          </Button>
+        </div>
       </div>
     </div>
   );

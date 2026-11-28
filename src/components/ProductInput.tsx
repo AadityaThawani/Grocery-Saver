@@ -8,9 +8,12 @@ import {
   StoreId,
   searchProducts,
 } from "@/lib/api";
+import { fetchStoresFromUserIp } from "@/lib/clientFetcher";
 
 interface ProductInputProps {
   activeStores: StoreId[];
+  useUserIp: boolean;
+  hasExtension: boolean;
   onAddProduct: (query: string, initialProduct?: ScrapedProduct) => void;
 }
 
@@ -25,7 +28,12 @@ const QUICK_STAPLES = [
   "Pasta 500g",
 ];
 
-const ProductInput = ({ activeStores, onAddProduct }: ProductInputProps) => {
+const ProductInput = ({
+  activeStores,
+  useUserIp,
+  hasExtension,
+  onAddProduct,
+}: ProductInputProps) => {
   const [query, setQuery] = useState("");
   const [suggestions, setSuggestions] = useState<ScrapedProduct[]>([]);
   const [showDropdown, setShowDropdown] = useState(false);
@@ -69,11 +77,34 @@ const ProductInput = ({ activeStores, onAddProduct }: ProductInputProps) => {
       setSearchError(null);
       setShowDropdown(true);
       try {
-        const data = await searchProducts(trimmed, activeStores, {
-          limit: 5,
-          signal: controller.signal,
-        });
-        setSuggestions(data.suggestions);
+        const mergedSuggestions: ScrapedProduct[] = [];
+        let remainingStores = activeStores;
+
+        if (useUserIp) {
+          const clientResults = await fetchStoresFromUserIp(trimmed, activeStores, {
+            hasExtension,
+            limit: 5,
+            signal: controller.signal,
+          });
+          const handled = new Set<StoreId>(Object.keys(clientResults) as StoreId[]);
+          for (const storeId of activeStores) {
+            const res = clientResults[storeId];
+            if (res?.products?.length) {
+              mergedSuggestions.push(...res.products.slice(0, 3));
+            }
+          }
+          remainingStores = activeStores.filter((s) => !handled.has(s));
+        }
+
+        if (remainingStores.length > 0) {
+          const data = await searchProducts(trimmed, remainingStores, {
+            limit: 5,
+            signal: controller.signal,
+          });
+          mergedSuggestions.push(...data.suggestions);
+        }
+
+        setSuggestions(mergedSuggestions.slice(0, 12));
       } catch (err) {
         if ((err as Error).name === "AbortError") return;
         setSuggestions([]);
@@ -89,7 +120,7 @@ const ProductInput = ({ activeStores, onAddProduct }: ProductInputProps) => {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [query, activeStores]);
+  }, [query, activeStores, useUserIp, hasExtension]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();

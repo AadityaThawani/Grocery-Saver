@@ -8,6 +8,12 @@ export type StoreId =
 
 export type ScrapeStatus = "live" | "cached" | "blocked" | "error";
 
+export type FetchSource =
+  | "server"
+  | "cache"
+  | "browser_direct"
+  | "browser_extension";
+
 export interface StoreMeta {
   id: StoreId;
   name: string;
@@ -92,6 +98,7 @@ export interface ScrapedProduct {
 export interface StoreSearchResult {
   store: StoreId;
   status: ScrapeStatus;
+  source?: FetchSource;
   message: string | null;
   products: ScrapedProduct[];
   fetched_at: string;
@@ -113,6 +120,7 @@ export interface BasketItem {
 export interface ComparedStoreOffer {
   store: StoreId;
   status: ScrapeStatus;
+  source?: FetchSource;
   message: string | null;
   matched_product: ScrapedProduct | null;
   alternatives: ScrapedProduct[];
@@ -136,6 +144,7 @@ export interface StoreBasketSummary {
   total_items: number;
   complete: boolean;
   status: ScrapeStatus;
+  source?: FetchSource;
 }
 
 export interface CompareResponse {
@@ -198,11 +207,38 @@ export function searchProducts(
   });
 }
 
+export function parseRawStorePayload(
+  params: {
+    store: StoreId;
+    query: string;
+    body: string;
+    source: "browser_direct" | "browser_extension";
+    limit?: number;
+  },
+  signal?: AbortSignal
+): Promise<StoreSearchResult> {
+  return requestJson<StoreSearchResult>("/api/parse-raw", {
+    method: "POST",
+    body: JSON.stringify({
+      store: params.store,
+      query: params.query,
+      body: params.body,
+      source: params.source,
+      limit: params.limit ?? 8,
+      cache_result: false,
+    }),
+    signal,
+  });
+}
+
 export function compareBasket(
   items: BasketItem[],
   stores: StoreId[],
   useLoyaltyPrices: boolean,
-  signal?: AbortSignal
+  options?: {
+    clientStoreResults?: Record<string, Partial<Record<StoreId, StoreSearchResult>>>;
+    signal?: AbortSignal;
+  }
 ): Promise<CompareResponse> {
   return requestJson<CompareResponse>("/api/compare", {
     method: "POST",
@@ -210,8 +246,9 @@ export function compareBasket(
       items,
       stores,
       use_loyalty_prices: useLoyaltyPrices,
+      client_store_results: options?.clientStoreResults ?? {},
     }),
-    signal,
+    signal: options?.signal,
   });
 }
 
