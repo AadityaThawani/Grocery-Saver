@@ -1,117 +1,328 @@
-import { useState } from 'react';
-import { Link } from 'react-router-dom';
-import Header from '@/components/Header';
-import ProductInput from '@/components/ProductInput';
-import PriceComparisonTable from '@/components/PriceComparisonTable';
-import ReceiptScanner from '@/components/ReceiptScanner';
-import PostalCodeInput from '@/components/PostalCodeInput';
-import { Button } from '@/components/ui/button';
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
-import { ArrowLeft, ShoppingCart, Calculator, Receipt } from 'lucide-react';
-import { useToast } from '@/hooks/use-toast';
+import { useState, useEffect, useCallback } from "react";
+import Header from "@/components/Header";
+import ProductInput from "@/components/ProductInput";
+import StoreControlsBar from "@/components/StoreControlsBar";
+import PriceComparisonTable from "@/components/PriceComparisonTable";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { AlertTriangle } from "lucide-react";
+import { useToast } from "@/hooks/use-toast";
+import {
+  ALL_STORE_IDS,
+  BasketItem,
+  CompareResponse,
+  ScrapedProduct,
+  ScrapeStatus,
+  StoreId,
+  clearServerCache,
+  compareBasket,
+  fetchHealth,
+} from "@/lib/api";
+
+const STORAGE_KEY_BASKET = "grocery_saver_basket_v2";
+const STORAGE_KEY_STORES = "grocery_saver_stores_v2";
+
+function loadSavedBasket(): BasketItem[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_BASKET);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function loadSavedStores(): StoreId[] {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY_STORES);
+    if (!raw) return ALL_STORE_IDS;
+    const parsed = JSON.parse(raw) as StoreId[];
+    const valid = parsed.filter((s) => ALL_STORE_IDS.includes(s));
+    return valid.length > 0 ? valid : ALL_STORE_IDS;
+  } catch {
+    return ALL_STORE_IDS;
+  }
+}
 
 const GrocerySaver = () => {
-  const [products, setProducts] = useState<string[]>([]);
-  const [postalCode, setPostalCode] = useState<string | null>(null);
+  const [basket, setBasket] = useState<BasketItem[]>(loadSavedBasket);
+  const [activeStores, setActiveStores] = useState<StoreId[]>(loadSavedStores);
+  const [useLoyaltyPrices, setUseLoyaltyPrices] = useState(true);
+  const [showUnitPrices, setShowUnitPrices] = useState(true);
+  const [comparison, setComparison] = useState<CompareResponse | null>(null);
+  const [isComparing, setIsComparing] = useState(false);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [apiOnline, setApiOnline] = useState<boolean | null>(null);
+  const [apiError, setApiError] = useState<string | null>(null);
+  const [refreshCounter, setRefreshCounter] = useState(0);
   const { toast } = useToast();
 
-  const handlePostalCodeConfirmed = (code: string) => {
-    setPostalCode(code);
-    toast({
-      title: "Postal Code Confirmed",
-      description: `Set to ${code}. You can now add products!`,
-    });
-  };
+  // Persist basket and active stores
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY_BASKET, JSON.stringify(basket));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [basket]);
 
-  const handleAddProduct = (productName: string) => {
-    if (!products.includes(productName)) {
-      setProducts(prev => [...prev, productName]);
-      toast({
-        title: "Product Added",
-        description: `${productName} has been added to your basket.`,
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY_STORES, JSON.stringify(activeStores));
+    } catch {
+      // ignore
+    }
+  }, [activeStores]);
+
+  // Check FastAPI backend health on mount
+  useEffect(() => {
+    const controller = new AbortController();
+    fetchHealth(controller.signal)
+      .then(() => {
+        setApiOnline(true);
+        setApiError(null);
+      })
+      .catch((err) => {
+        if ((err as Error).name === "AbortError") return;
+        setApiOnline(false);
       });
-    } else {
+    return () => controller.abort();
+  }, []);
+
+  // Re-run comparison whenever basket, stores, loyalty toggle, or manual refresh changes
+  useEffect(() => {
+    if (basket.length === 0 || activeStores.length === 0) {
+      setComparison(null);
+      setIsComparing(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    setIsComparing(true);
+    setApiError(null);
+
+    compareBasket(basket, activeStores, useLoyaltyPrices, controller.signal)
+      .then((res) => {
+        setComparison(res);
+        setApiOnline(true);
+      })
+      .catch((err) => {
+        if ((err as Error).name === "AbortError") return;
+        setApiOnline(false);
+        setApiError(
+          "Could not reach the FastAPI scraper backend. Start it with `uvicorn app.main:app --reload` inside `backend/`."
+        );
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setIsComparing(false);
+        }
+      });
+
+    return () => controller.abort();
+  }, [basket, activeStores, useLoyaltyPrices, refreshCounter]);
+
+  const handleAddProduct = useCallback(
+    (rawQuery: string, initialProduct?: ScrapedProduct) => {
+      const normalized = rawQuery.trim();
+      if (!normalized) return;
+
+      setBasket((prev) => {
+        const existingIndex = prev.findIndex(
+          (item) => item.query.toLowerCase() === normalized.toLowerCase()
+        );
+        if (existingIndex !== -1) {
+          const updated = [...prev];
+          updated[existingIndex] = {
+            ...updated[existingIndex],
+            quantity: Math.min(updated[existingIndex].quantity + 1, 99),
+          };
+          toast({
+            title: "Quantity updated",
+            description: `Increased ${normalized} to ${updated[existingIndex].quantity}.`,
+          });
+          return updated;
+        }
+
+        const newItem: BasketItem = {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          query: normalized,
+          quantity: 1,
+          selected_product_ids: initialProduct
+            ? { [initialProduct.store]: initialProduct.store_product_id }
+            : {},
+        };
+
+        toast({
+          title: "Added to basket",
+          description: normalized,
+        });
+
+        return [...prev, newItem];
+      });
+    },
+    [toast]
+  );
+
+  const handleUpdateQuantity = useCallback((itemId: string, delta: number) => {
+    setBasket((prev) =>
+      prev.map((item) =>
+        item.id === itemId
+          ? { ...item, quantity: Math.max(1, Math.min(99, item.quantity + delta)) }
+          : item
+      )
+    );
+  }, []);
+
+  const handleRemoveItem = useCallback((itemId: string) => {
+    setBasket((prev) => prev.filter((item) => item.id !== itemId));
+  }, []);
+
+  const handleSwapProduct = useCallback(
+    (itemId: string, store: StoreId, productId: string) => {
+      setBasket((prev) =>
+        prev.map((item) =>
+          item.id === itemId
+            ? {
+                ...item,
+                selected_product_ids: {
+                  ...item.selected_product_ids,
+                  [store]: productId,
+                },
+              }
+            : item
+        )
+      );
+    },
+    []
+  );
+
+  const handleClearBasket = useCallback(() => {
+    setBasket([]);
+    setComparison(null);
+  }, []);
+
+  const handleToggleStore = useCallback(
+    (store: StoreId) => {
+      setActiveStores((prev) => {
+        if (prev.includes(store)) {
+          if (prev.length === 1) {
+            toast({
+              title: "At least one store required",
+              description: "Keep at least one supermarket selected to compare.",
+            });
+            return prev;
+          }
+          return prev.filter((s) => s !== store);
+        }
+        return ALL_STORE_IDS.filter((s) => s === store || prev.includes(s));
+      });
+    },
+    [toast]
+  );
+
+  const handleRefreshCache = useCallback(async () => {
+    setIsRefreshing(true);
+    try {
+      await clearServerCache();
+      setRefreshCounter((c) => c + 1);
       toast({
-        title: "Product Already Added",
-        description: `${productName} is already in your basket.`,
+        title: "Cache cleared",
+        description: "Fetching fresh prices from selected supermarkets.",
+      });
+    } catch {
+      toast({
+        title: "Refresh failed",
+        description: "Could not reach the scraper API to clear cache.",
         variant: "destructive",
       });
+    } finally {
+      setIsRefreshing(false);
     }
-  };
+  }, [toast]);
 
-  const handleProductsExtracted = (extractedProducts: string[]) => {
-    const newProducts = extractedProducts.filter(product => !products.includes(product));
-    setProducts(prev => [...prev, ...newProducts]);
-    toast({
-      title: "Receipt Processed",
-      description: `Added ${newProducts.length} new products from your receipt.`,
-    });
-  };
-
-  const handleRemoveProduct = (productName: string) => {
-    setProducts(prev => prev.filter(p => p !== productName));
-    toast({
-      title: "Product Removed",
-      description: `${productName} has been removed from your basket.`,
-    });
-  };
-
-  const isDisabled = !postalCode;
+  const storeStatuses: Partial<Record<StoreId, ScrapeStatus>> = {};
+  if (comparison) {
+    for (const storeId of activeStores) {
+      const summary = comparison.store_summaries[storeId];
+      if (summary) {
+        storeStatuses[storeId] = summary.status;
+      }
+    }
+  }
 
   return (
-    <div className="min-h-screen bg-gradient-to-br from-background via-background to-muted/30">
-      <div className="mb-4 p-4 bg-muted/50 border-b">
-        <div className="container mx-auto">
-          <Link to="/">
-            <Button variant="outline" size="sm">
-              <ArrowLeft className="mr-2 h-4 w-4" />
-              Back to Terrene Tech
-            </Button>
-          </Link>
-        </div>
-      </div>
-      
-      <Header />
-      
-      <main className="container mx-auto px-4 sm:px-6 lg:px-8 py-8">
-        <div className="text-center mb-8">
-          <h2 className="text-3xl font-bold text-foreground mb-4">
-            Compare Grocery Prices Across UK Supermarkets
-          </h2>
-          <p className="text-lg text-muted-foreground max-w-2xl mx-auto">
-            Find the best deals on your shopping list by comparing prices from Tesco, Sainsbury's, and Asda.
+    <div className="min-h-screen flex flex-col bg-background">
+      <Header apiOnline={apiOnline} />
+
+      <main className="flex-1 container mx-auto px-4 sm:px-6 lg:px-8 py-8 max-w-7xl space-y-6">
+        {/* Compact Hero */}
+        <section className="space-y-2 max-w-3xl">
+          <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-foreground">
+            Compare UK grocery prices in real time.
+          </h1>
+          <p className="text-base text-muted-foreground leading-relaxed">
+            Build your weekly basket and compare live prices, loyalty discounts, and unit
+            costs across Sainsbury&apos;s, Waitrose, Tesco, Lidl, Aldi, and Ocado.
+          </p>
+        </section>
+
+        {apiError && (
+          <Alert variant="destructive">
+            <AlertTriangle className="h-4 w-4" />
+            <AlertDescription>{apiError}</AlertDescription>
+          </Alert>
+        )}
+
+        {/* Search & Quick Add (Receipt Scanner intentionally hidden for future integration) */}
+        <section aria-label="Add products to basket">
+          <ProductInput
+            activeStores={activeStores}
+            onAddProduct={handleAddProduct}
+          />
+        </section>
+
+        {/* Store Filters & Pricing Toggles */}
+        <section aria-label="Supermarket filters and options">
+          <StoreControlsBar
+            activeStores={activeStores}
+            storeStatuses={storeStatuses}
+            useLoyaltyPrices={useLoyaltyPrices}
+            showUnitPrices={showUnitPrices}
+            isRefreshing={isRefreshing}
+            onToggleStore={handleToggleStore}
+            onToggleLoyalty={setUseLoyaltyPrices}
+            onToggleUnitPrices={setShowUnitPrices}
+            onRefreshCache={handleRefreshCache}
+          />
+        </section>
+
+        {/* Comparison Table & Totals */}
+        <section aria-label="Price comparison results">
+          <PriceComparisonTable
+            basket={basket}
+            activeStores={activeStores}
+            comparison={comparison}
+            isLoading={isComparing}
+            useLoyaltyPrices={useLoyaltyPrices}
+            showUnitPrices={showUnitPrices}
+            onUpdateQuantity={handleUpdateQuantity}
+            onRemoveItem={handleRemoveItem}
+            onSwapProduct={handleSwapProduct}
+            onClearBasket={handleClearBasket}
+          />
+        </section>
+      </main>
+
+      <footer className="border-t border-border bg-card/60 py-6 mt-12">
+        <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-7xl flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-muted-foreground">
+          <p>Grocery Saver — Independent UK Supermarket Price Comparison</p>
+          <p>
+            Prices are fetched directly from retailer endpoints and cached for up to 6
+            hours. Always verify final checkout prices on the retailer&apos;s site.
           </p>
         </div>
-
-        <div className="max-w-6xl mx-auto space-y-8">
-          {/* Input Section */}
-          <div className="bg-card rounded-2xl border border-border/50 p-6 shadow-sm">
-            <PostalCodeInput
-              onPostalCodeConfirmed={handlePostalCodeConfirmed}
-              confirmedPostalCode={postalCode}
-            />
-
-            <div className="grid md:grid-cols-2 gap-6 mt-6">
-              <ProductInput
-                onAddProduct={handleAddProduct}
-                disabled={isDisabled}
-              />
-              <ReceiptScanner
-                onProductsExtracted={handleProductsExtracted}
-                disabled={isDisabled}
-              />
-            </div>
-          </div>
-
-          {/* Comparison Table */}
-          <div className="bg-card rounded-2xl border border-border/50 shadow-sm">
-            <PriceComparisonTable
-              products={products}
-              onRemoveProduct={handleRemoveProduct}
-            />
-          </div>
-        </div>
-      </main>
+      </footer>
     </div>
   );
 };

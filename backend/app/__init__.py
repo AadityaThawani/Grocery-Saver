@@ -1,0 +1,1 @@
+"""Grocery Saver FastAPI Backend."""

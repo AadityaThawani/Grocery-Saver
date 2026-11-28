@@ -1,133 +1,240 @@
-
-import { useState, useEffect } from 'react';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { getProductSuggestions as getTescoSuggestions } from '@/scrapers/tescoScraper';
-import { getProductSuggestions as getAsdaSuggestions } from '@/scrapers/asdaScraper';
-import { getProductSuggestions as getSainsburysSuggestions } from '@/scrapers/sainsburysScraper';
+import { useState, useEffect, useRef } from "react";
+import { Search, Plus, Loader2, Tag, Package } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import {
+  ScrapedProduct,
+  STORE_META,
+  StoreId,
+  searchProducts,
+} from "@/lib/api";
 
 interface ProductInputProps {
-  onAddProduct: (productName: string) => void;
-  disabled: boolean;
+  activeStores: StoreId[];
+  onAddProduct: (query: string, initialProduct?: ScrapedProduct) => void;
 }
 
-interface StoreProduct {
-  name: string;
-  price: number;
-  store: string;
-}
+const QUICK_STAPLES = [
+  "Semi Skimmed Milk",
+  "White Bread 800g",
+  "Free Range Eggs",
+  "Chicken Breast",
+  "Bananas",
+  "Cheddar Cheese",
+  "Olive Oil",
+  "Pasta 500g",
+];
 
-const ProductInput = ({ onAddProduct, disabled }: ProductInputProps) => {
-  const [productName, setProductName] = useState('');
-  const [storeProducts, setStoreProducts] = useState<StoreProduct[]>([]);
-  const [showSuggestions, setShowSuggestions] = useState(false);
+const ProductInput = ({ activeStores, onAddProduct }: ProductInputProps) => {
+  const [query, setQuery] = useState("");
+  const [suggestions, setSuggestions] = useState<ScrapedProduct[]>([]);
+  const [showDropdown, setShowDropdown] = useState(false);
   const [loading, setLoading] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
 
+  // Close dropdown on outside click or Escape
   useEffect(() => {
-    if (productName.length > 2 && !disabled) {
-      const timeoutId = setTimeout(async () => {
-        setLoading(true);
-        try {
-          // Fetch product suggestions from all three stores
-          const [tescoSuggestions, asdaSuggestions, sainsburysSuggestions] = await Promise.all([
-            getTescoSuggestions(productName),
-            getAsdaSuggestions(productName),
-            getSainsburysSuggestions(productName)
-          ]);
+    const handleClickOutside = (e: MouseEvent) => {
+      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
+        setShowDropdown(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setShowDropdown(false);
+      }
+    };
+    document.addEventListener("mousedown", handleClickOutside);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", handleClickOutside);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, []);
 
-          // Combine all suggestions
-          const allSuggestions = [
-            ...tescoSuggestions,
-            ...asdaSuggestions,
-            ...sainsburysSuggestions
-          ];
+  // Debounced search with AbortController (prevents race conditions)
+  useEffect(() => {
+    const trimmed = query.trim();
+    if (trimmed.length < 2 || activeStores.length === 0) {
+      setSuggestions([]);
+      setLoading(false);
+      setSearchError(null);
+      return;
+    }
 
-          // Convert to StoreProduct format using the scraped prices directly
-          const products: StoreProduct[] = allSuggestions.map(suggestion => ({
-            name: suggestion.name,
-            price: suggestion.price, // Use the scraped price directly
-            store: suggestion.store
-          }));
-
-          setStoreProducts(products);
-          setShowSuggestions(true);
-        } catch (error) {
-          console.error('Error fetching product suggestions:', error);
-        } finally {
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      setLoading(true);
+      setSearchError(null);
+      setShowDropdown(true);
+      try {
+        const data = await searchProducts(trimmed, activeStores, {
+          limit: 5,
+          signal: controller.signal,
+        });
+        setSuggestions(data.suggestions);
+      } catch (err) {
+        if ((err as Error).name === "AbortError") return;
+        setSuggestions([]);
+        setSearchError("Could not reach scraper API. You can still add the item directly.");
+      } finally {
+        if (!controller.signal.aborted) {
           setLoading(false);
         }
-      }, 300);
+      }
+    }, 350);
 
-      return () => clearTimeout(timeoutId);
-    } else {
-      setStoreProducts([]);
-      setShowSuggestions(false);
-    }
-  }, [productName, disabled]);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [query, activeStores]);
 
-  const handleAddProduct = (name: string) => {
-    onAddProduct(name);
-    setProductName('');
-    setShowSuggestions(false);
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = query.trim();
+    if (!trimmed) return;
+    onAddProduct(trimmed);
+    setQuery("");
+    setSuggestions([]);
+    setShowDropdown(false);
   };
 
-  const handleSuggestionClick = (suggestion: StoreProduct) => {
-    handleAddProduct(suggestion.name);
+  const handleSelectSuggestion = (product: ScrapedProduct) => {
+    onAddProduct(product.name, product);
+    setQuery("");
+    setSuggestions([]);
+    setShowDropdown(false);
   };
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>Add Product</CardTitle>
-      </CardHeader>
-      <CardContent>
-        <div className="space-y-4">
-          <div className="relative">
-            <Input
-              placeholder="Enter product name (e.g. Hovis Bread)"
-              value={productName}
-              onChange={(e) => setProductName(e.target.value)}
-              disabled={disabled}
-              className="w-full"
-            />
-            {showSuggestions && storeProducts.length > 0 && (
-              <div className="absolute top-full left-0 right-0 bg-card border border-border rounded-md shadow-lg z-50 mt-1 max-h-64 overflow-y-auto">
-                {loading && (
-                  <div className="px-4 py-2 text-sm text-muted-foreground">
-                    Loading products...
-                  </div>
-                )}
-                {!loading && storeProducts.map((product, index) => (
-                  <button
-                    key={index}
-                    className="w-full text-left px-4 py-3 hover:bg-accent hover:text-accent-foreground transition-colors border-b border-border/50 last:border-b-0 apple-transition"
-                    onClick={() => handleSuggestionClick(product)}
-                  >
-                    <div className="flex justify-between items-center">
-                      <div>
-                        <div className="font-medium text-sm">{product.name}</div>
-                        <div className="text-xs text-muted-foreground">Available at {product.store}</div>
-                      </div>
-                      <div className="text-sm font-semibold text-primary">
-                        £{product.price.toFixed(2)}
-                      </div>
-                    </div>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-          <Button
-            onClick={() => handleAddProduct(productName)}
-            disabled={disabled || !productName.trim()}
-            className="w-full"
-          >
-            Add Manually
-          </Button>
+    <div ref={containerRef} className="space-y-3">
+      <form onSubmit={handleSubmit} className="relative flex gap-2">
+        <div className="relative flex-1">
+          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
+          <Input
+            id="grocery-search-input"
+            type="text"
+            placeholder="Search groceries (e.g. semi skimmed milk, Hovis bread, olive oil)..."
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onFocus={() => {
+              if (query.trim().length >= 2) setShowDropdown(true);
+            }}
+            className="pl-10 h-12 text-base bg-card border-border shadow-sm focus-visible:ring-primary"
+            autoComplete="off"
+          />
+
+          {showDropdown && query.trim().length >= 2 && (
+            <div className="absolute top-full left-0 right-0 mt-1.5 bg-popover border border-border rounded-xl shadow-xl z-50 overflow-hidden">
+              {loading ? (
+                <div className="flex items-center gap-2.5 px-4 py-4 text-sm text-muted-foreground">
+                  <Loader2 className="h-4 w-4 animate-spin text-primary" />
+                  <span>Searching {activeStores.length} UK supermarkets...</span>
+                </div>
+              ) : searchError ? (
+                <div className="px-4 py-3 text-sm text-muted-foreground">
+                  {searchError}
+                </div>
+              ) : suggestions.length === 0 ? (
+                <div className="px-4 py-3 text-sm text-muted-foreground flex items-center justify-between gap-3">
+                  <span>No live preview matches for &ldquo;{query.trim()}&rdquo;.</span>
+                  <Button type="submit" size="sm" variant="secondary">
+                    Add anyway
+                  </Button>
+                </div>
+              ) : (
+                <div className="max-h-80 overflow-y-auto divide-y divide-border/60">
+                  {suggestions.map((item) => {
+                    const meta = STORE_META[item.store];
+                    return (
+                      <button
+                        key={`${item.store}-${item.store_product_id}`}
+                        type="button"
+                        onClick={() => handleSelectSuggestion(item)}
+                        className="w-full text-left px-3.5 py-2.5 hover:bg-secondary/70 transition-colors flex items-center justify-between gap-3"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          {item.image_url ? (
+                            <img
+                              src={item.image_url}
+                              alt={item.name}
+                              className="w-10 h-10 rounded-lg object-contain bg-white border border-border/50 p-0.5 shrink-0"
+                              loading="lazy"
+                            />
+                          ) : (
+                            <div className="w-10 h-10 rounded-lg bg-secondary flex items-center justify-center shrink-0 text-muted-foreground">
+                              <Package className="h-4 w-4" />
+                            </div>
+                          )}
+                          <div className="min-w-0">
+                            <p className="text-sm font-medium text-foreground truncate">
+                              {item.name}
+                            </p>
+                            <div className="flex items-center gap-2 mt-0.5 text-xs text-muted-foreground">
+                              <span className="inline-flex items-center gap-1 font-medium">
+                                <span
+                                  className="w-2 h-2 rounded-full"
+                                  style={{ backgroundColor: meta.color }}
+                                />
+                                {meta.name}
+                              </span>
+                              {item.size_text && <span>· {item.size_text}</span>}
+                              {item.unit_price_display && (
+                                <span>· {item.unit_price_display}</span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="text-right shrink-0">
+                          <div className="font-price text-sm font-semibold text-foreground">
+                            £{item.price.toFixed(2)}
+                          </div>
+                          {item.loyalty_price !== null && (
+                            <div className="inline-flex items-center gap-1 text-[11px] font-medium text-primary">
+                              <Tag className="h-3 w-3" />
+                              £{item.loyalty_price.toFixed(2)} {item.loyalty_label}
+                            </div>
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
         </div>
-      </CardContent>
-    </Card>
+
+        <Button
+          id="add-product-button"
+          type="submit"
+          disabled={!query.trim()}
+          className="h-12 px-5 shrink-0 font-medium"
+        >
+          <Plus className="h-4 w-4 mr-1.5" />
+          Add to Basket
+        </Button>
+      </form>
+
+      <div className="flex flex-wrap items-center gap-1.5">
+        <span className="text-xs font-medium text-muted-foreground mr-1">
+          Quick add:
+        </span>
+        {QUICK_STAPLES.map((staple) => (
+          <button
+            key={staple}
+            type="button"
+            onClick={() => onAddProduct(staple)}
+            className="text-xs px-2.5 py-1 rounded-full bg-secondary hover:bg-accent hover:text-accent-foreground text-secondary-foreground transition-colors border border-border/60"
+          >
+            + {staple}
+          </button>
+        ))}
+      </div>
+    </div>
   );
 };
 

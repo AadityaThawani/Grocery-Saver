@@ -1,0 +1,164 @@
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+StoreId = Literal["sainsburys", "waitrose", "tesco", "lidl", "aldi", "ocado"]
+ScrapeStatus = Literal["live", "cached", "blocked", "error"]
+
+ALL_STORES: tuple[StoreId, ...] = (
+    "sainsburys",
+    "waitrose",
+    "tesco",
+    "lidl",
+    "aldi",
+    "ocado",
+)
+
+
+class StoreMeta(BaseModel):
+    id: StoreId
+    name: str
+    color: str
+    loyalty_program: str | None = None
+    website: str
+
+
+STORE_CATALOG: dict[StoreId, StoreMeta] = {
+    "sainsburys": StoreMeta(
+        id="sainsburys",
+        name="Sainsbury's",
+        color="#F06C00",
+        loyalty_program="Nectar",
+        website="https://www.sainsburys.co.uk",
+    ),
+    "waitrose": StoreMeta(
+        id="waitrose",
+        name="Waitrose",
+        color="#5C8018",
+        loyalty_program="MyWaitrose",
+        website="https://www.waitrose.com",
+    ),
+    "tesco": StoreMeta(
+        id="tesco",
+        name="Tesco",
+        color="#00539F",
+        loyalty_program="Clubcard",
+        website="https://www.tesco.com/groceries",
+    ),
+    "lidl": StoreMeta(
+        id="lidl",
+        name="Lidl",
+        color="#0050AA",
+        loyalty_program="Lidl Plus",
+        website="https://www.lidl.co.uk",
+    ),
+    "aldi": StoreMeta(
+        id="aldi",
+        name="Aldi",
+        color="#001E79",
+        loyalty_program=None,
+        website="https://www.aldi.co.uk",
+    ),
+    "ocado": StoreMeta(
+        id="ocado",
+        name="Ocado",
+        color="#4E2A84",
+        loyalty_program="Smart Pass",
+        website="https://www.ocado.com",
+    ),
+}
+
+
+class ScrapedProduct(BaseModel):
+    store: StoreId
+    store_product_id: str
+    ean: str | None = None
+    name: str
+    brand: str | None = None
+    price: float = Field(ge=0)
+    loyalty_price: float | None = Field(default=None, ge=0)
+    loyalty_label: str | None = None
+    unit_price: float | None = Field(default=None, ge=0)
+    unit_measure: str | None = None
+    unit_price_display: str | None = None
+    size_text: str | None = None
+    image_url: str | None = None
+    product_url: str
+    in_stock: bool = True
+    scraped_at: str = Field(
+        default_factory=lambda: datetime.now(timezone.utc).isoformat()
+    )
+
+    def effective_price(self, use_loyalty: bool = True) -> float:
+        if use_loyalty and self.loyalty_price is not None and self.loyalty_price < self.price:
+            return self.loyalty_price
+        return self.price
+
+
+class StoreSearchResult(BaseModel):
+    store: StoreId
+    status: ScrapeStatus
+    message: str | None = None
+    products: list[ScrapedProduct] = Field(default_factory=list)
+    fetched_at: str = Field(
+        default_factory=lambda: datetime.now(timezone.utc).isoformat()
+    )
+
+
+class SearchResponse(BaseModel):
+    query: str
+    stores: dict[StoreId, StoreSearchResult]
+    suggestions: list[ScrapedProduct] = Field(default_factory=list)
+
+
+class BasketItemRequest(BaseModel):
+    id: str
+    query: str = Field(min_length=1, max_length=120)
+    quantity: int = Field(default=1, ge=1, le=99)
+    selected_product_ids: dict[StoreId, str] = Field(default_factory=dict)
+
+
+class CompareRequest(BaseModel):
+    items: list[BasketItemRequest]
+    stores: list[StoreId] = Field(default_factory=lambda: list(ALL_STORES))
+    use_loyalty_prices: bool = True
+
+
+class ComparedStoreOffer(BaseModel):
+    store: StoreId
+    status: ScrapeStatus
+    message: str | None = None
+    matched_product: ScrapedProduct | None = None
+    alternatives: list[ScrapedProduct] = Field(default_factory=list)
+    line_total: float | None = None
+    is_cheapest: bool = False
+
+
+class ComparedBasketItem(BaseModel):
+    id: str
+    query: str
+    quantity: int
+    offers: dict[StoreId, ComparedStoreOffer]
+    cheapest_store: StoreId | None = None
+    cheapest_unit_price_store: StoreId | None = None
+
+
+class StoreBasketSummary(BaseModel):
+    store: StoreId
+    total: float
+    matched_items: int
+    total_items: int
+    complete: bool
+    status: ScrapeStatus
+
+
+class CompareResponse(BaseModel):
+    items: list[ComparedBasketItem]
+    store_summaries: dict[StoreId, StoreBasketSummary]
+    best_single_store: StoreId | None = None
+    split_basket_total: float
+    split_basket_matched_items: int
+    potential_savings: float
