@@ -7,8 +7,9 @@ import {
   AlertCircle,
   CheckCircle2,
   ArrowLeftRight,
-  Package,
   Sparkles,
+  TrendingDown,
+  TrendingUp,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -32,6 +33,7 @@ import {
   STORE_META,
   StoreId,
 } from "@/lib/api";
+import { ProductCategoryIcon } from "@/lib/categoryIcon";
 
 interface PriceComparisonTableProps {
   basket: BasketItem[];
@@ -68,17 +70,17 @@ const OfferCell = ({
   if (offer.status === "blocked") {
     return (
       <div
-        className="text-xs text-amber-700 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/40 border border-amber-200/70 dark:border-amber-800/60 rounded-lg px-2.5 py-2"
+        className="text-xs text-amber-800 dark:text-amber-300 bg-amber-50 dark:bg-amber-950/40 border border-amber-300/80 dark:border-amber-800/60 rounded-lg px-2.5 py-2"
         title={offer.message ?? "Blocked by retailer WAF"}
       >
-        <div className="flex items-center gap-1 font-medium">
-          <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+        <div className="flex items-center gap-1 font-semibold">
+          <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
           <span>WAF Blocked</span>
         </div>
-        <p className="text-[11px] opacity-80 mt-0.5 line-clamp-2">
+        <p className="text-[11px] opacity-90 mt-0.5 line-clamp-2">
           {offer.source === "browser_extension" || offer.source === "browser_direct"
             ? "Blocked on your network"
-            : "Enable My IP extension"}
+            : "Try Use My IP extension"}
         </p>
       </div>
     );
@@ -105,17 +107,21 @@ const OfferCell = ({
     product.loyalty_price !== null &&
     product.loyalty_price < product.price;
 
+  const priceDelta = offer.price_change;
+  const hasPriceChange =
+    priceDelta !== null && priceDelta !== undefined && Math.abs(priceDelta) >= 0.005;
+
   return (
     <div
       className={`rounded-xl p-2.5 transition-colors border ${
         offer.is_cheapest
-          ? "bg-accent/70 border-primary/30"
-          : "bg-background/60 border-border/60"
+          ? "bg-accent/70 border-primary/40"
+          : "bg-background/60 border-border/70"
       }`}
     >
       <div className="flex items-start justify-between gap-2">
         <div>
-          <div className="flex items-baseline gap-1.5">
+          <div className="flex items-baseline gap-1.5 flex-wrap">
             <span
               className={`font-price text-base font-bold ${
                 offer.is_cheapest ? "text-primary" : "text-foreground"
@@ -141,21 +147,54 @@ const OfferCell = ({
           href={product.product_url}
           target="_blank"
           rel="noopener noreferrer"
-          className="text-muted-foreground hover:text-primary transition-colors p-0.5"
+          aria-label={`View ${product.name} on ${STORE_META[offer.store].name} (opens in new tab)`}
+          className="text-muted-foreground hover:text-primary transition-colors p-0.5 rounded"
           title={`View on ${STORE_META[offer.store].name}`}
         >
-          <ExternalLink className="h-3.5 w-3.5" />
+          <ExternalLink className="h-3.5 w-3.5" aria-hidden="true" />
         </a>
       </div>
 
-      {hasLoyaltyDiscount && product.loyalty_label && (
-        <Badge
-          variant="secondary"
-          className="mt-1 text-[10px] px-1.5 py-0 bg-primary/10 text-primary border-0"
-        >
-          {product.loyalty_label}
-        </Badge>
-      )}
+      <div className="flex flex-wrap items-center gap-1 mt-1">
+        {offer.is_cheapest && (
+          <Badge
+            variant="secondary"
+            className="text-[10px] px-1.5 py-0 bg-primary text-primary-foreground border-0 inline-flex items-center gap-1"
+          >
+            <CheckCircle2 className="h-2.5 w-2.5" aria-hidden="true" />
+            Lowest
+          </Badge>
+        )}
+
+        {hasLoyaltyDiscount && product.loyalty_label && (
+          <Badge
+            variant="secondary"
+            className="text-[10px] px-1.5 py-0 bg-primary/15 text-primary border-0"
+          >
+            {product.loyalty_label}
+          </Badge>
+        )}
+
+        {hasPriceChange && priceDelta !== null && priceDelta < 0 && (
+          <Badge
+            variant="secondary"
+            className="text-[10px] px-1.5 py-0 bg-emerald-100 text-emerald-900 dark:bg-emerald-950 dark:text-emerald-200 border-0 inline-flex items-center gap-0.5"
+          >
+            <TrendingDown className="h-2.5 w-2.5" aria-hidden="true" />
+            Down £{Math.abs(priceDelta).toFixed(2)}
+          </Badge>
+        )}
+
+        {hasPriceChange && priceDelta !== null && priceDelta > 0 && (
+          <Badge
+            variant="secondary"
+            className="text-[10px] px-1.5 py-0 bg-amber-100 text-amber-900 dark:bg-amber-950 dark:text-amber-200 border-0 inline-flex items-center gap-0.5"
+          >
+            <TrendingUp className="h-2.5 w-2.5" aria-hidden="true" />
+            Up £{priceDelta.toFixed(2)}
+          </Badge>
+        )}
+      </div>
 
       {showUnitPrices && product.unit_price_display && (
         <p className="font-price text-[11px] text-muted-foreground mt-1">
@@ -164,18 +203,9 @@ const OfferCell = ({
       )}
 
       <div className="flex items-center gap-2 mt-2">
-        {product.image_url ? (
-          <img
-            src={product.image_url}
-            alt={product.name}
-            className="w-7 h-7 rounded object-contain bg-white border border-border/40 shrink-0"
-            loading="lazy"
-          />
-        ) : (
-          <div className="w-7 h-7 rounded bg-secondary flex items-center justify-center shrink-0 text-muted-foreground">
-            <Package className="h-3.5 w-3.5" />
-          </div>
-        )}
+        <div className="w-7 h-7 rounded bg-secondary flex items-center justify-center shrink-0 text-primary">
+          <ProductCategoryIcon name={product.name} className="h-4 w-4" />
+        </div>
         <p className="text-[11px] text-muted-foreground leading-snug line-clamp-2">
           {product.name}
         </p>
@@ -188,7 +218,7 @@ const OfferCell = ({
               type="button"
               className="mt-2 inline-flex items-center gap-1 text-[11px] font-medium text-muted-foreground hover:text-primary transition-colors"
             >
-              <ArrowLeftRight className="h-3 w-3" />
+              <ArrowLeftRight className="h-3 w-3" aria-hidden="true" />
               Swap match ({offer.alternatives.length})
             </button>
           </PopoverTrigger>
@@ -243,14 +273,15 @@ const PriceComparisonTable = ({
     return (
       <div className="bg-card border border-border rounded-2xl py-16 px-6 text-center">
         <div className="w-14 h-14 rounded-2xl bg-secondary flex items-center justify-center mx-auto mb-4">
-          <ShoppingBasket className="h-7 w-7 text-muted-foreground" />
+          <ShoppingBasket className="h-7 w-7 text-muted-foreground" aria-hidden="true" />
         </div>
-        <h3 className="text-lg font-semibold text-foreground">
+        <h2 className="text-lg font-semibold text-foreground">
           Your comparison basket is empty
-        </h3>
+        </h2>
         <p className="text-sm text-muted-foreground max-w-md mx-auto mt-1.5">
-          Search for groceries above or click a quick-add staple to compare live
-          prices across Sainsbury&apos;s, Waitrose, Tesco, Lidl, Aldi, and Ocado.
+          Search for groceries above or click a quick-add staple to compare shared
+          database and available store prices across Sainsbury&apos;s, Waitrose, Tesco,
+          Lidl, Aldi, and Ocado.
         </p>
       </div>
     );
@@ -262,9 +293,8 @@ const PriceComparisonTable = ({
 
   return (
     <div className="space-y-6">
-      {/* Main Comparison Matrix */}
       <div className="bg-card border border-border rounded-2xl overflow-hidden shadow-sm">
-        <div className="flex items-center justify-between px-5 py-4 border-b border-border">
+        <div className="flex flex-wrap items-center justify-between gap-2 px-5 py-4 border-b border-border">
           <div>
             <h2 className="text-base font-semibold text-foreground">
               Basket Comparison ({basket.length}{" "}
@@ -272,8 +302,8 @@ const PriceComparisonTable = ({
             </h2>
             <p className="text-xs text-muted-foreground mt-0.5">
               {isLoading
-                ? "Fetching live & cached prices from selected supermarkets..."
-                : "Lowest available price per item is highlighted in green."}
+                ? "Checking shared database and available store endpoints..."
+                : "Lowest available price per item is badged Lowest."}
             </p>
           </div>
           <Button
@@ -291,7 +321,7 @@ const PriceComparisonTable = ({
           <Table>
             <TableHeader>
               <TableRow className="bg-secondary/40 hover:bg-secondary/40">
-                <TableHead className="min-w-[220px] font-semibold">Item</TableHead>
+                <TableHead className="min-w-[210px] font-semibold">Item</TableHead>
                 {activeStores.map((storeId) => {
                   const meta = STORE_META[storeId];
                   return (
@@ -300,13 +330,16 @@ const PriceComparisonTable = ({
                         <span
                           className="w-2.5 h-2.5 rounded-full shrink-0"
                           style={{ backgroundColor: meta.color }}
+                          aria-hidden="true"
                         />
                         <span>{meta.name}</span>
                       </div>
                     </TableHead>
                   );
                 })}
-                <TableHead className="w-[48px]" />
+                <TableHead className="w-[48px]">
+                  <span className="sr-only">Remove item</span>
+                </TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -327,7 +360,7 @@ const PriceComparisonTable = ({
                             aria-label={`Decrease quantity for ${item.query}`}
                             className="p-1 rounded hover:bg-background disabled:opacity-40 transition-colors"
                           >
-                            <Minus className="h-3 w-3" />
+                            <Minus className="h-3 w-3" aria-hidden="true" />
                           </button>
                           <span className="font-price text-xs font-semibold px-2">
                             {item.quantity}
@@ -338,7 +371,7 @@ const PriceComparisonTable = ({
                             aria-label={`Increase quantity for ${item.query}`}
                             className="p-1 rounded hover:bg-background transition-colors"
                           >
-                            <Plus className="h-3 w-3" />
+                            <Plus className="h-3 w-3" aria-hidden="true" />
                           </button>
                         </div>
                       </div>
@@ -370,7 +403,7 @@ const PriceComparisonTable = ({
                         aria-label={`Remove ${item.query}`}
                         className="h-8 w-8 text-muted-foreground hover:text-destructive"
                       >
-                        <Trash2 className="h-4 w-4" />
+                        <Trash2 className="h-4 w-4" aria-hidden="true" />
                       </Button>
                     </TableCell>
                   </TableRow>
@@ -381,7 +414,6 @@ const PriceComparisonTable = ({
         </div>
       </div>
 
-      {/* Smart Basket Summary */}
       {comparison && (
         <div className="space-y-4">
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -398,6 +430,7 @@ const PriceComparisonTable = ({
                         backgroundColor:
                           STORE_META[comparison.best_single_store].color,
                       }}
+                      aria-hidden="true"
                     />
                     <span className="text-xl font-bold text-foreground">
                       {STORE_META[comparison.best_single_store].name}
@@ -426,7 +459,7 @@ const PriceComparisonTable = ({
 
             <div className="bg-card border border-border rounded-2xl p-5">
               <div className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                <Sparkles className="h-3.5 w-3.5 text-primary" />
+                <Sparkles className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
                 <span>Optimal Split Basket</span>
               </div>
               <p className="font-price text-2xl font-bold text-foreground mt-2">
@@ -451,7 +484,6 @@ const PriceComparisonTable = ({
             </div>
           </div>
 
-          {/* Per-store totals strip */}
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
             {activeStores.map((storeId) => {
               const summary = comparison.store_summaries[storeId];
@@ -472,13 +504,19 @@ const PriceComparisonTable = ({
                       <span
                         className="w-2 h-2 rounded-full"
                         style={{ backgroundColor: meta.color }}
+                        aria-hidden="true"
                       />
                       <span className="text-xs font-semibold text-foreground">
                         {meta.name}
                       </span>
                     </div>
                     {isWinner && (
-                      <CheckCircle2 className="h-3.5 w-3.5 text-primary shrink-0" />
+                      <Badge
+                        variant="secondary"
+                        className="text-[10px] px-1.5 py-0 bg-primary text-primary-foreground border-0"
+                      >
+                        Best
+                      </Badge>
                     )}
                   </div>
                   <p className="font-price text-lg font-bold text-foreground mt-2">
@@ -494,13 +532,13 @@ const PriceComparisonTable = ({
                       : "Pending"}
                   </p>
                   {summary && summary.status !== "blocked" && (
-                    <p className="text-[10px] font-medium text-primary/80 mt-0.5">
+                    <p className="text-[10px] font-medium text-primary/90 mt-0.5">
                       {summary.source === "browser_extension"
                         ? "via Your IP (Extension)"
                         : summary.source === "browser_direct"
                           ? "via Your IP (Direct)"
                           : summary.source === "cache"
-                            ? "via Server Cache"
+                            ? "via Shared DB"
                             : "via Server"}
                     </p>
                   )}

@@ -1,8 +1,10 @@
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useRef } from "react";
 import Header from "@/components/Header";
+import Footer from "@/components/Footer";
 import ProductInput from "@/components/ProductInput";
 import StoreControlsBar from "@/components/StoreControlsBar";
 import PriceComparisonTable from "@/components/PriceComparisonTable";
+import { useConsent } from "@/components/ConsentContext";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { AlertTriangle } from "lucide-react";
 import { useToast } from "@/hooks/use-toast";
@@ -14,26 +16,38 @@ import {
   ScrapeStatus,
   StoreId,
   StoreSearchResult,
-  clearServerCache,
   compareBasket,
   fetchHealth,
 } from "@/lib/api";
+import {
+  BASKET_STORAGE_KEY,
+  DATA_CLEARED_EVENT,
+  STORES_STORAGE_KEY,
+  USER_IP_STORAGE_KEY,
+} from "@/lib/consent";
 import {
   clearClientCache,
   detectCompanionExtension,
   fetchStoresFromUserIp,
 } from "@/lib/clientFetcher";
+import {
+  loadFrequentItems,
+  loadSavedOutcode,
+  normalizeUkOutcode,
+  recordFrequentItem,
+  saveOutcode,
+} from "@/lib/qolStorage";
 
-const STORAGE_KEY_BASKET = "grocery_saver_basket_v2";
-const STORAGE_KEY_STORES = "grocery_saver_stores_v2";
-const STORAGE_KEY_USER_IP = "grocery_saver_use_user_ip_v1";
+const MAX_BASKET_ITEMS = 30;
+const DB_SYNC_INTERVAL_MS = 60_000;
+const MAX_BG_SYNCS_PER_SESSION = 30;
 
 function loadSavedBasket(): BasketItem[] {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY_BASKET);
+    const raw = localStorage.getItem(BASKET_STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    return Array.isArray(parsed) ? parsed.slice(0, MAX_BASKET_ITEMS) : [];
   } catch {
     return [];
   }
@@ -41,7 +55,7 @@ function loadSavedBasket(): BasketItem[] {
 
 function loadSavedStores(): StoreId[] {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY_STORES);
+    const raw = localStorage.getItem(STORES_STORAGE_KEY);
     if (!raw) return ALL_STORE_IDS;
     const parsed = JSON.parse(raw) as StoreId[];
     const valid = parsed.filter((s) => ALL_STORE_IDS.includes(s));
@@ -51,45 +65,65 @@ function loadSavedStores(): StoreId[] {
   }
 }
 
-function loadSavedUseUserIp(): boolean {
+function loadInitialUserIp(preferencesConsented: boolean): boolean {
+  if (!preferencesConsented) return false;
   try {
-    const raw = localStorage.getItem(STORAGE_KEY_USER_IP);
-    if (raw === null) return true;
-    return raw === "true";
+    return localStorage.getItem(USER_IP_STORAGE_KEY) === "true";
   } catch {
-    return true;
+    return false;
   }
 }
 
+function countPriceChanges(res: CompareResponse): number {
+  let count = 0;
+  for (const item of res.items) {
+    for (const offer of Object.values(item.offers)) {
+      if (offer.price_change !== null && Math.abs(offer.price_change) >= 0.005) {
+        count += 1;
+      }
+    }
+  }
+  return count;
+}
+
 const GrocerySaver = () => {
+  const { consent, openConsentSettings } = useConsent();
   const [basket, setBasket] = useState<BasketItem[]>(loadSavedBasket);
   const [activeStores, setActiveStores] = useState<StoreId[]>(loadSavedStores);
   const [useLoyaltyPrices, setUseLoyaltyPrices] = useState(true);
   const [showUnitPrices, setShowUnitPrices] = useState(true);
-  const [useUserIp, setUseUserIp] = useState<boolean>(loadSavedUseUserIp);
+  const [useUserIp, setUseUserIp] = useState<boolean>(() =>
+    loadInitialUserIp(consent.preferences)
+  );
+  const [savedOutcode, setSavedOutcode] = useState<string>(() => loadSavedOutcode());
+  const [frequentItems, setFrequentItems] = useState<string[]>(() =>
+    loadFrequentItems().map((f) => f.query)
+  );
   const [extensionVersion, setExtensionVersion] = useState<string | null>(null);
   const [comparison, setComparison] = useState<CompareResponse | null>(null);
   const [isComparing, setIsComparing] = useState(false);
-  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [isSyncing, setIsSyncing] = useState(false);
   const [apiOnline, setApiOnline] = useState<boolean | null>(null);
   const [apiError, setApiError] = useState<string | null>(null);
-  const [refreshCounter, setRefreshCounter] = useState(0);
+  const bgSyncCountRef = useRef(0);
   const { toast } = useToast();
 
-  const checkExtension = useCallback(async (notify = false) => {
-    const version = await detectCompanionExtension();
-    setExtensionVersion(version);
-    if (notify) {
-      toast({
-        title: version ? "Extension connected" : "Extension not detected",
-        description: version
-          ? `Grocery Saver Local IP Fetcher v${version} is active for all 6 stores.`
-          : "Load the extension/ folder in chrome://extensions, then refresh or recheck.",
-      });
-    }
-  }, [toast]);
+  const checkExtension = useCallback(
+    async (notify = false) => {
+      const version = await detectCompanionExtension();
+      setExtensionVersion(version);
+      if (notify) {
+        toast({
+          title: version ? "Extension connected" : "Extension not detected",
+          description: version
+            ? `Grocery Saver Local IP Fetcher v${version} is active for all 6 stores.`
+            : "Load the extension/ folder in chrome://extensions, then refresh or recheck.",
+        });
+      }
+    },
+    [toast]
+  );
 
-  // Detect companion extension on mount and when bridge announces itself
   useEffect(() => {
     void checkExtension(false);
     const onReady = (event: Event) => {
@@ -100,10 +134,35 @@ const GrocerySaver = () => {
     return () => window.removeEventListener("grocery-saver-extension-ready", onReady);
   }, [checkExtension]);
 
-  // Persist user preferences and basket
+  // React to consent changes or full browser data deletion
+  useEffect(() => {
+    if (consent.preferences) {
+      setSavedOutcode(loadSavedOutcode());
+      setFrequentItems(loadFrequentItems().map((f) => f.query));
+    } else {
+      setSavedOutcode("");
+      setFrequentItems([]);
+      setUseUserIp(false);
+    }
+  }, [consent.preferences]);
+
+  useEffect(() => {
+    const onCleared = () => {
+      setBasket([]);
+      setComparison(null);
+      setSavedOutcode("");
+      setFrequentItems([]);
+      setUseUserIp(false);
+      setActiveStores(ALL_STORE_IDS);
+    };
+    window.addEventListener(DATA_CLEARED_EVENT, onCleared);
+    return () => window.removeEventListener(DATA_CLEARED_EVENT, onCleared);
+  }, []);
+
+  // Strictly necessary storage: current basket & selected stores
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_KEY_BASKET, JSON.stringify(basket));
+      localStorage.setItem(BASKET_STORAGE_KEY, JSON.stringify(basket));
     } catch {
       // ignore storage quota errors
     }
@@ -111,19 +170,26 @@ const GrocerySaver = () => {
 
   useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_KEY_STORES, JSON.stringify(activeStores));
+      localStorage.setItem(STORES_STORAGE_KEY, JSON.stringify(activeStores));
     } catch {
       // ignore
     }
   }, [activeStores]);
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEY_USER_IP, String(useUserIp));
-    } catch {
-      // ignore
-    }
-  }, [useUserIp]);
+  // Optional preference storage: only persist Use My IP when user consented
+  const handleToggleUserIp = useCallback(
+    (value: boolean) => {
+      setUseUserIp(value);
+      if (consent.preferences) {
+        try {
+          localStorage.setItem(USER_IP_STORAGE_KEY, String(value));
+        } catch {
+          // ignore
+        }
+      }
+    },
+    [consent.preferences]
+  );
 
   // Check FastAPI backend health on mount
   useEffect(() => {
@@ -140,7 +206,7 @@ const GrocerySaver = () => {
     return () => controller.abort();
   }, []);
 
-  // Re-run comparison whenever basket, stores, loyalty toggle, User-IP mode, extension status, or manual refresh changes
+  // Re-run comparison whenever basket, stores, loyalty toggle, or User-IP mode changes
   useEffect(() => {
     if (basket.length === 0 || activeStores.length === 0) {
       setComparison(null);
@@ -190,7 +256,7 @@ const GrocerySaver = () => {
         if ((err as Error).name === "AbortError") return;
         setApiOnline(false);
         setApiError(
-          "Could not reach the FastAPI scraper backend. Start it with `uvicorn app.main:app --reload` inside `backend/`."
+          "Could not reach the FastAPI price database API. Start it with `uvicorn app.main:app --reload` inside `backend/`."
         );
       } finally {
         if (!controller.signal.aborted) {
@@ -202,12 +268,44 @@ const GrocerySaver = () => {
     void runCompare();
 
     return () => controller.abort();
-  }, [basket, activeStores, useLoyaltyPrices, useUserIp, extensionVersion, refreshCounter]);
+  }, [basket, activeStores, useLoyaltyPrices, useUserIp, extensionVersion]);
+
+  // Bounded DB-only background cart sync (Rule 21: max 30 iterations per session, 0 upstream scrapes)
+  useEffect(() => {
+    if (basket.length === 0 || activeStores.length === 0) return;
+
+    const timer = window.setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      if (bgSyncCountRef.current >= MAX_BG_SYNCS_PER_SESSION) {
+        window.clearInterval(timer);
+        return;
+      }
+      bgSyncCountRef.current += 1;
+
+      void compareBasket(basket, activeStores, useLoyaltyPrices, {
+        dbOnly: true,
+      })
+        .then((res) => {
+          setComparison(res);
+          setApiOnline(true);
+        })
+        .catch(() => {
+          // silent on background DB check
+        });
+    }, DB_SYNC_INTERVAL_MS);
+
+    return () => window.clearInterval(timer);
+  }, [basket, activeStores, useLoyaltyPrices]);
 
   const handleAddProduct = useCallback(
     (rawQuery: string, initialProduct?: ScrapedProduct) => {
       const normalized = rawQuery.trim();
       if (!normalized) return;
+
+      if (consent.preferences) {
+        const updatedFreq = recordFrequentItem(normalized);
+        setFrequentItems(updatedFreq.map((f) => f.query));
+      }
 
       setBasket((prev) => {
         const existingIndex = prev.findIndex(
@@ -224,6 +322,15 @@ const GrocerySaver = () => {
             description: `Increased ${normalized} to ${updated[existingIndex].quantity}.`,
           });
           return updated;
+        }
+
+        if (prev.length >= MAX_BASKET_ITEMS) {
+          toast({
+            title: "Basket limit reached",
+            description: `Baskets are capped at ${MAX_BASKET_ITEMS} items for reliable performance.`,
+            variant: "destructive",
+          });
+          return prev;
         }
 
         const newItem: BasketItem = {
@@ -243,7 +350,7 @@ const GrocerySaver = () => {
         return [...prev, newItem];
       });
     },
-    [toast]
+    [consent.preferences, toast]
   );
 
   const handleUpdateQuantity = useCallback((itemId: string, delta: number) => {
@@ -303,26 +410,58 @@ const GrocerySaver = () => {
     [toast]
   );
 
-  const handleRefreshCache = useCallback(async () => {
-    setIsRefreshing(true);
-    try {
-      clearClientCache();
-      await clearServerCache();
-      setRefreshCounter((c) => c + 1);
+  const handleSyncDbPrices = useCallback(async () => {
+    clearClientCache();
+    if (basket.length === 0) {
       toast({
-        title: "Cache cleared",
-        description: "Fetching fresh prices from selected supermarkets.",
+        title: "Local cache cleared",
+        description: "Add items to compare against the shared database.",
+      });
+      return;
+    }
+
+    setIsSyncing(true);
+    try {
+      const res = await compareBasket(basket, activeStores, useLoyaltyPrices, {
+        dbOnly: true,
+      });
+      setComparison(res);
+      setApiOnline(true);
+      const changed = countPriceChanges(res);
+      toast({
+        title: "Synced with shared database",
+        description:
+          changed > 0
+            ? `Updated cart with ${changed} recorded price ${changed === 1 ? "change" : "changes"}.`
+            : "Your basket matches the latest shared database prices.",
       });
     } catch {
       toast({
-        title: "Refresh failed",
-        description: "Could not reach the scraper API to clear cache.",
+        title: "Sync failed",
+        description: "Could not reach the shared price database API.",
         variant: "destructive",
       });
     } finally {
-      setIsRefreshing(false);
+      setIsSyncing(false);
     }
-  }, [toast]);
+  }, [basket, activeStores, useLoyaltyPrices, toast]);
+
+  const handleSaveOutcode = useCallback(
+    (rawOutcode: string): boolean => {
+      const ok = saveOutcode(rawOutcode);
+      if (!ok) return false;
+      const clean = normalizeUkOutcode(rawOutcode);
+      setSavedOutcode(clean);
+      toast({
+        title: clean ? "UK area saved" : "UK area cleared",
+        description: clean
+          ? `Saved outcode ${clean} locally in your browser.`
+          : "Removed your saved UK outcode.",
+      });
+      return true;
+    },
+    [toast]
+  );
 
   const storeStatuses: Partial<Record<StoreId, ScrapeStatus>> = {};
   if (comparison) {
@@ -338,36 +477,43 @@ const GrocerySaver = () => {
     <div className="min-h-screen flex flex-col bg-background">
       <Header apiOnline={apiOnline} />
 
-      <main className="flex-1 container mx-auto px-4 sm:px-6 lg:px-8 py-8 max-w-7xl space-y-6">
-        {/* Compact Hero */}
+      <main
+        id="main-content"
+        tabIndex={-1}
+        className="flex-1 container mx-auto px-4 sm:px-6 lg:px-8 py-8 max-w-7xl space-y-6 focus:outline-none"
+      >
         <section className="space-y-2 max-w-3xl">
           <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-foreground">
-            Compare UK grocery prices in real time.
+            Compare UK supermarket prices in one basket.
           </h1>
           <p className="text-base text-muted-foreground leading-relaxed">
-            Build your weekly basket and compare live prices, loyalty discounts, and unit
-            costs across Sainsbury&apos;s, Waitrose, Tesco, Lidl, Aldi, and Ocado.
+            Compare shared database and available store prices, loyalty offers, and
+            unit costs across Sainsbury&apos;s, Waitrose, Tesco, Lidl, Aldi, and Ocado.
+            {savedOutcode && (
+              <span className="ml-2 inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-accent text-accent-foreground">
+                Area: {savedOutcode}
+              </span>
+            )}
           </p>
         </section>
 
         {apiError && (
           <Alert variant="destructive">
-            <AlertTriangle className="h-4 w-4" />
+            <AlertTriangle className="h-4 w-4" aria-hidden="true" />
             <AlertDescription>{apiError}</AlertDescription>
           </Alert>
         )}
 
-        {/* Search & Quick Add */}
         <section aria-label="Add products to basket">
           <ProductInput
             activeStores={activeStores}
             useUserIp={useUserIp}
             hasExtension={Boolean(extensionVersion)}
+            frequentItems={frequentItems}
             onAddProduct={handleAddProduct}
           />
         </section>
 
-        {/* Store Filters & Pricing Toggles */}
         <section aria-label="Supermarket filters and options">
           <StoreControlsBar
             activeStores={activeStores}
@@ -376,17 +522,20 @@ const GrocerySaver = () => {
             showUnitPrices={showUnitPrices}
             useUserIp={useUserIp}
             extensionVersion={extensionVersion}
-            isRefreshing={isRefreshing}
+            isSyncing={isSyncing}
+            preferencesConsented={consent.preferences}
+            savedOutcode={savedOutcode}
             onToggleStore={handleToggleStore}
             onToggleLoyalty={setUseLoyaltyPrices}
             onToggleUnitPrices={setShowUnitPrices}
-            onToggleUserIp={setUseUserIp}
+            onToggleUserIp={handleToggleUserIp}
             onRecheckExtension={() => void checkExtension(true)}
-            onRefreshCache={handleRefreshCache}
+            onSyncDbPrices={() => void handleSyncDbPrices()}
+            onSaveOutcode={handleSaveOutcode}
+            onOpenConsentSettings={openConsentSettings}
           />
         </section>
 
-        {/* Comparison Table & Totals */}
         <section aria-label="Price comparison results">
           <PriceComparisonTable
             basket={basket}
@@ -403,16 +552,7 @@ const GrocerySaver = () => {
         </section>
       </main>
 
-      <footer className="border-t border-border bg-card/60 py-6 mt-12">
-        <div className="container mx-auto px-4 sm:px-6 lg:px-8 max-w-7xl flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-muted-foreground">
-          <p>Grocery Saver — Independent UK Supermarket Price Comparison</p>
-          <p>
-            Prices are fetched from retailer endpoints (via your browser IP when enabled,
-            or cached on the server). Always verify final checkout prices on the
-            retailer&apos;s site.
-          </p>
-        </div>
-      </footer>
+      <Footer />
     </div>
   );
 };

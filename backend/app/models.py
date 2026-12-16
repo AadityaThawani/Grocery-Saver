@@ -80,6 +80,9 @@ class ScrapedProduct(BaseModel):
     name: str
     brand: str | None = None
     price: float = Field(ge=0)
+    previous_price: float | None = Field(default=None, ge=0)
+    price_change: float | None = None
+    price_changed_at: str | None = None
     loyalty_price: float | None = Field(default=None, ge=0)
     loyalty_label: str | None = None
     unit_price: float | None = Field(default=None, ge=0)
@@ -126,16 +129,17 @@ class SearchResponse(BaseModel):
 
 
 class BasketItemRequest(BaseModel):
-    id: str
+    id: str = Field(min_length=1, max_length=64)
     query: str = Field(min_length=1, max_length=120)
     quantity: int = Field(default=1, ge=1, le=99)
     selected_product_ids: dict[StoreId, str] = Field(default_factory=dict)
 
 
 class CompareRequest(BaseModel):
-    items: list[BasketItemRequest]
+    items: list[BasketItemRequest] = Field(max_length=30)
     stores: list[StoreId] = Field(default_factory=lambda: list(ALL_STORES))
     use_loyalty_prices: bool = True
+    db_only: bool = False
     client_store_results: dict[str, dict[StoreId, StoreSearchResult]] = Field(
         default_factory=dict
     )
@@ -149,6 +153,9 @@ class ComparedStoreOffer(BaseModel):
     matched_product: ScrapedProduct | None = None
     alternatives: list[ScrapedProduct] = Field(default_factory=list)
     line_total: float | None = None
+    previous_line_total: float | None = None
+    price_change: float | None = None
+    price_changed_at: str | None = None
     is_cheapest: bool = False
 
 
@@ -178,3 +185,49 @@ class CompareResponse(BaseModel):
     split_basket_total: float
     split_basket_matched_items: int
     potential_savings: float
+
+
+class ContactSubmissionRequest(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    reply_email: str = Field(min_length=5, max_length=254)
+    category: Literal["general", "price_issue", "bug", "privacy", "legal"]
+    message: str = Field(min_length=10, max_length=2000)
+    consent_given: bool
+    is_13_or_older: bool
+    guardian_confirmed: bool = False
+
+
+class ContactSubmissionResponse(BaseModel):
+    reference_id: str
+    status: Literal["received"]
+    created_at: str
+
+
+class PrivacyRequestCreate(BaseModel):
+    request_type: Literal["access", "erasure", "rectification"]
+    reply_email: str = Field(min_length=5, max_length=254)
+    details: str = Field(default="", max_length=2000)
+    consent_given: bool
+    is_13_or_older: bool
+    guardian_confirmed: bool = False
+
+
+class PrivacyRequestResponse(BaseModel):
+    reference_id: str
+    request_type: Literal["access", "erasure", "rectification"]
+    status: Literal["received", "completed"]
+    created_at: str
+    message: str
+
+
+class SelfServicePrivacyRequest(BaseModel):
+    action: Literal["export", "delete"]
+    reference_id: str = Field(min_length=6, max_length=64)
+    reply_email: str = Field(min_length=5, max_length=254)
+
+
+class SelfServicePrivacyResponse(BaseModel):
+    action: Literal["export", "delete"]
+    reference_id: str
+    records_deleted: int = 0
+    exported_data: dict[str, object] | None = None

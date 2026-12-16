@@ -20,16 +20,16 @@
     --secondary-foreground: 220 20% 18%;
 
     --muted: 40 14% 94%;
-    --muted-foreground: 220 10% 44%;
+    --muted-foreground: 220 14% 34%;
 
     --accent: 152 45% 93%;
     --accent-foreground: 152 68% 20%;
 
-    --destructive: 0 76% 52%;
+    --destructive: 0 76% 42%;
     --destructive-foreground: 0 0% 100%;
 
-    --border: 40 12% 88%;
-    --input: 40 12% 86%;
+    --border: 40 12% 84%;
+    --input: 40 12% 80%;
     --ring: 152 68% 20%;
 
     --radius: 0.75rem;
@@ -52,21 +52,38 @@
     --secondary-foreground: 40 14% 96%;
 
     --muted: 220 14% 16%;
-    --muted-foreground: 220 10% 62%;
+    --muted-foreground: 220 10% 70%;
 
     --accent: 152 35% 18%;
-    --accent-foreground: 152 60% 72%;
+    --accent-foreground: 152 60% 76%;
 
-    --destructive: 0 62% 45%;
+    --destructive: 0 68% 55%;
     --destructive-foreground: 0 0% 100%;
 
-    --border: 220 14% 20%;
-    --input: 220 14% 20%;
-    --ring: 152 55% 42%;
+    --border: 220 14% 24%;
+    --input: 220 14% 24%;
+    --ring: 152 55% 48%;
   }
 }
 
 @layer base {
+  html {
+    scroll-behavior: smooth;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+
   * {
     @apply border-border;
   }
@@ -83,6 +100,16 @@
   h4 {
     font-family: "Plus Jakarta Sans", "Inter", sans-serif;
     letter-spacing: -0.025em;
+  }
+
+  a:focus-visible,
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible,
+  [tabindex]:focus-visible {
+    outline: 2px solid hsl(var(--ring));
+    outline-offset: 2px;
   }
 }
 

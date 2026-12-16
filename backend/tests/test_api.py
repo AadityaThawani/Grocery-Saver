@@ -12,7 +12,10 @@ client = TestClient(app)
 def test_health_and_stores():
     health = client.get("/api/health")
     assert health.status_code == 200
-    assert health.json()["status"] == "ok"
+    body = health.json()
+    assert body["status"] == "ok"
+    assert body["scraping_enabled"] is True
+    assert body["refresh_cooldown_seconds"] >= 300
 
     stores = client.get("/api/stores")
     assert stores.status_code == 200
@@ -90,6 +93,7 @@ def test_parse_raw_endpoint_for_user_ip_payload():
                     "sellingSize": "2.27L",
                     "urlSlugText": "cowbelle-milk",
                     "price": {"amount": 145, "comparisonDisplay": "£0.64/L"},
+                    "assets": [{"url": "https://cdn.aldi.example/img.jpg"}],
                 }
             ]
         }
@@ -110,6 +114,7 @@ def test_parse_raw_endpoint_for_user_ip_payload():
     assert len(body["products"]) == 1
     assert body["products"][0]["price"] == 1.45
     assert body["products"][0]["unit_price"] == 0.64
+    assert body["products"][0]["image_url"] is None
 
 
 def test_parse_raw_handles_interstitial_html_gracefully():
@@ -174,7 +179,6 @@ def test_compare_uses_client_store_results_without_hitting_backend():
             },
         )
         assert resp.status_code == 200
-        # Backend scraper must NOT be invoked when client supplied all requested stores
         mock_backend.assert_not_awaited()
         body = resp.json()
         assert body["best_single_store"] == "lidl"

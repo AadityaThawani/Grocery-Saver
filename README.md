@@ -1,32 +1,25 @@
-# Grocery Saver
+# Grocery Saver (by TerreneTech)
 
-Standalone UK supermarket price comparison web app powered by a **Python FastAPI** scraping backend and a **React + TypeScript + Vite** frontend.
+Standalone UK supermarket price comparison web app powered by a **Python FastAPI** shared-database backend and a **React + TypeScript + Vite** frontend.
 
 ## Supported Supermarkets
 
-- **Sainsbury's** (including Nectar loyalty pricing)
+- **Sainsbury's** (including Nectar pricing)
 - **Waitrose** (including MyWaitrose offers)
 - **Tesco** (including Clubcard pricing)
 - **Lidl** (including Lidl Plus offers)
 - **Aldi**
 - **Ocado**
 
-## Features
+## Key Features & Safeguards
 
-- **User-IP Fetching Mode**:
-  - **Direct Browser IP**: Fetches CORS-open stores (Lidl) straight from the user's browser IP—zero backend rate-limiting.
-  - **Companion Browser Extension (`extension/`)**: A lightweight Manifest V3 extension that lets the user's browser fetch all 6 supermarkets directly from their own residential IP (with `credentials: "omit"` so no personal store cookies are ever sent) and hands raw responses to `POST /api/parse-raw` for normalization.
-- Real-time concurrent scraping fallback via FastAPI (`httpx` HTTP/2 + BeautifulSoup4) with SQLite TTL caching (6-hour default TTL)
-- Honest per-store status reporting (`Live`, `Cached`, `WAF Blocked`, `Error`) — never falls back to fake/random prices
-- Unit-price normalization (`£/kg`, `£/L`) and store-brand stripping for cross-store matching
-- Loyalty price toggle, item quantity steppers, manual product swap per store, best single-store vs. split-basket savings, and `localStorage` basket persistence
-
-## Enabling All 6 Stores via Your Own IP (Companion Extension)
-
-1. Open `chrome://extensions` (Chrome, Edge, Brave, or Arc).
-2. Enable **Developer mode** (top right).
-3. Click **Load unpacked** and select the `extension/` directory in this repo.
-4. Refresh the Grocery Saver web app — the controls bar will show **Your IP: All 6 Stores**.
+- **Shared SQLite Price Database & History (`backend/app/cache.py`):** Stores scraped prices, tracks `previous_price` / `price_change` / `price_changed_at`, and allows existing carts to sync against the shared DB (`db_only: true`) with zero extra supermarket requests.
+- **Runaway-Bill & Scraper Controls:** 6-hour refresh cooldown (5-minute hard minimum), single-flight request deduplication, `MAX_UPSTREAM_CALLS_PER_DAY=500` atomic quota, `SCRAPING_ENABLED` kill switch, 30-item basket cap, and salted-IP sliding-window rate limiting.
+- **UK GDPR / PECR & Accessibility (WCAG 2.2 AA):**
+  - Self-hosted fonts (`@fontsource/*` SIL OFL 1.1) and ISC `lucide-react` icons — zero Google Fonts CDN calls, zero analytics/ad SDKs, and external scraped product images stripped by default (`ALLOW_EXTERNAL_PRODUCT_IMAGES=false`).
+  - Blocking cookie/storage consent banner (`Reject optional` and `Accept optional` with equal prominence) gating optional UK outcode and frequently bought items.
+  - Legal & trust routes: `/privacy`, `/terms`, `/cookies`, `/contact` (proxied to TerreneTech without exposing operator email), `/privacy-request` (instant JSON export & permanent deletion), and `/licences`.
+- **Opt-In User-IP Mode & Companion Extension (`extension/`):** Off by default until switched on by the user; fetches Lidl directly (CORS-open) or all 6 stores via the optional Manifest V3 extension using `credentials: "omit"`.
 
 ## Running Locally
 
@@ -40,17 +33,6 @@ pip install -r requirements.txt
 uvicorn app.main:app --reload --port 8000
 ```
 
-API docs will be available at `http://localhost:8000/docs`.
-
-#### Optional Environment Variables
-
-| Variable | Default | Description |
-|---|---|---|
-| `GROCERY_CACHE_TTL` | `21600` (6h) | Cache duration in seconds |
-| `GROCERY_CACHE_DB` | `backend/cache.db` | Path to SQLite cache database |
-| `SCRAPER_TIMEOUT` | `12.0` | HTTP request timeout per store (seconds) |
-| `SCRAPER_PROXY_URL` | *(none)* | Optional HTTP/HTTPS proxy URL for UK IP routing |
-
 ### 2. Start the Frontend
 
 ```bash
@@ -60,9 +42,13 @@ npm run dev
 
 Vite proxies `/api/*` requests to `http://127.0.0.1:8000` automatically.
 
-## Running Tests
+## Running Tests & Builds
 
 ```bash
-cd backend
-PYTHONPATH=. pytest -v
+cd backend && PYTHONPATH=. pytest -v
+npm run lint && npx tsc -p tsconfig.app.json --noEmit && npm run build
 ```
+
+## Deployment & Hard Spend Caps
+
+See [`DEPLOYMENT_AND_COSTS.md`](DEPLOYMENT_AND_COSTS.md) for Vercel + Render + Cloudflare setup, exact hard spend-cap settings, and the cost worst-case matrix.

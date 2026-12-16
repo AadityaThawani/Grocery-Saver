@@ -7,7 +7,7 @@ from typing import Any
 
 import httpx
 
-from app.config import settings
+import app.config as app_config
 from app.models import ScrapedProduct, StoreId, StoreSearchResult
 from app.normalizer import enrich_product_unit_price
 
@@ -36,10 +36,10 @@ class BaseScraper(ABC):
         headers = {**DEFAULT_HEADERS, **(extra_headers or {})}
         return httpx.AsyncClient(
             http2=True,
-            timeout=settings.request_timeout_seconds,
+            timeout=app_config.settings.request_timeout_seconds,
             follow_redirects=True,
             headers=headers,
-            proxy=settings.proxy_url,
+            proxy=app_config.settings.proxy_url,
         )
 
     @staticmethod
@@ -63,7 +63,13 @@ class BaseScraper(ABC):
         now = datetime.now(timezone.utc).isoformat()
         try:
             products = await self.fetch_products(query, limit=limit)
-            enriched = [enrich_product_unit_price(p) for p in products[:limit]]
+            allow_images = app_config.settings.allow_external_product_images
+            enriched = []
+            for p in products[:limit]:
+                item = enrich_product_unit_price(p)
+                if not allow_images:
+                    item = item.model_copy(update={"image_url": None})
+                enriched.append(item)
             return StoreSearchResult(
                 store=self.store_id,
                 status="live",
@@ -71,7 +77,7 @@ class BaseScraper(ABC):
                 fetched_at=now,
             )
         except BlockedByRetailerError as exc:
-            logger.warning("[%s] Blocked for query=%r: %s", self.store_id, query, exc)
+            logger.warning("[%s] Blocked: %s", self.store_id, exc)
             return StoreSearchResult(
                 store=self.store_id,
                 status="blocked",
@@ -80,7 +86,10 @@ class BaseScraper(ABC):
                 fetched_at=now,
             )
         except httpx.TimeoutException:
-            msg = f"{self.store_id} request timed out after {settings.request_timeout_seconds:.0f}s."
+            msg = (
+                f"{self.store_id} request timed out after "
+                f"{app_config.settings.request_timeout_seconds:.0f}s."
+            )
             logger.warning("[%s] %s", self.store_id, msg)
             return StoreSearchResult(
                 store=self.store_id,
@@ -90,7 +99,7 @@ class BaseScraper(ABC):
                 fetched_at=now,
             )
         except Exception as exc:
-            logger.exception("[%s] Unexpected error for query=%r", self.store_id, query)
+            logger.warning("[%s] Unexpected scraper error: %s", self.store_id, type(exc).__name__)
             return StoreSearchResult(
                 store=self.store_id,
                 status="error",

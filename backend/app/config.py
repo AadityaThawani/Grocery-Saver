@@ -5,17 +5,30 @@ from dataclasses import dataclass
 from pathlib import Path
 
 
+def _parse_cooldown_seconds() -> int:
+    raw = os.getenv("GROCERY_REFRESH_COOLDOWN", os.getenv("GROCERY_CACHE_TTL", "21600"))
+    # Hard minimum 5 minutes (300s) — never allow 10-second polling against retailers.
+    return max(300, int(raw))
+
+
 @dataclass(frozen=True)
 class Settings:
     cache_db_path: Path = Path(
         os.getenv("GROCERY_CACHE_DB", str(Path(__file__).resolve().parent.parent / "cache.db"))
     )
-    cache_ttl_seconds: int = int(os.getenv("GROCERY_CACHE_TTL", str(6 * 60 * 60)))  # 6 hours
-    request_timeout_seconds: float = float(os.getenv("SCRAPER_TIMEOUT", "12.0"))
-    enable_playwright_fallback: bool = (
-        os.getenv("ENABLE_PLAYWRIGHT_FALLBACK", "false").lower() == "true"
+    refresh_cooldown_seconds: int = _parse_cooldown_seconds()
+    cache_ttl_seconds: int = _parse_cooldown_seconds()
+    request_timeout_seconds: float = min(20.0, max(2.0, float(os.getenv("SCRAPER_TIMEOUT", "12.0"))))
+    max_upstream_calls_per_day: int = max(0, min(5000, int(os.getenv("MAX_UPSTREAM_CALLS_PER_DAY", "500"))))
+    scraping_enabled: bool = os.getenv("SCRAPING_ENABLED", "true").lower() == "true"
+    allow_external_product_images: bool = (
+        os.getenv("ALLOW_EXTERNAL_PRODUCT_IMAGES", "false").lower() == "true"
     )
+    admin_api_token: str | None = os.getenv("ADMIN_API_TOKEN") or None
+    contact_forward_webhook: str | None = os.getenv("CONTACT_FORWARD_WEBHOOK") or None
     proxy_url: str | None = os.getenv("SCRAPER_PROXY_URL") or os.getenv("HTTPS_PROXY") or None
+    rate_limit_api_per_min: int = max(1, int(os.getenv("RATE_LIMIT_API_PER_MIN", "30")))
+    rate_limit_forms_per_hour: int = max(1, int(os.getenv("RATE_LIMIT_FORMS_PER_HOUR", "5")))
     cors_origins: tuple[str, ...] = tuple(
         origin.strip()
         for origin in os.getenv(

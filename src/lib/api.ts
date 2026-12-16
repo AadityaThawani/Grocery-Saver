@@ -83,6 +83,9 @@ export interface ScrapedProduct {
   name: string;
   brand: string | null;
   price: number;
+  previous_price: number | null;
+  price_change: number | null;
+  price_changed_at: string | null;
   loyalty_price: number | null;
   loyalty_label: string | null;
   unit_price: number | null;
@@ -125,6 +128,9 @@ export interface ComparedStoreOffer {
   matched_product: ScrapedProduct | null;
   alternatives: ScrapedProduct[];
   line_total: number | null;
+  previous_line_total: number | null;
+  price_change: number | null;
+  price_changed_at: string | null;
   is_cheapest: boolean;
 }
 
@@ -159,11 +165,64 @@ export interface CompareResponse {
 export interface HealthResponse {
   status: string;
   stores: StoreId[];
+  scraping_enabled: boolean;
+  refresh_cooldown_seconds: number;
   cache: {
     active_entries: number;
+    tracked_products: number;
+    price_changes_recorded: number;
+    upstream_calls_today: number;
+    max_upstream_calls_per_day: number;
     by_store: Record<string, number>;
     ttl_seconds: number;
+    scraping_enabled: boolean;
   };
+}
+
+export interface ContactSubmissionPayload {
+  name: string;
+  reply_email: string;
+  category: "general" | "price_issue" | "bug" | "privacy" | "legal";
+  message: string;
+  consent_given: boolean;
+  is_13_or_older: boolean;
+  guardian_confirmed: boolean;
+}
+
+export interface ContactSubmissionResponse {
+  reference_id: string;
+  status: "received";
+  created_at: string;
+}
+
+export interface PrivacyRequestPayload {
+  request_type: "access" | "erasure" | "rectification";
+  reply_email: string;
+  details: string;
+  consent_given: boolean;
+  is_13_or_older: boolean;
+  guardian_confirmed: boolean;
+}
+
+export interface PrivacyRequestResponse {
+  reference_id: string;
+  request_type: "access" | "erasure" | "rectification";
+  status: "received" | "completed";
+  created_at: string;
+  message: string;
+}
+
+export interface SelfServicePrivacyPayload {
+  action: "export" | "delete";
+  reference_id: string;
+  reply_email: string;
+}
+
+export interface SelfServicePrivacyResponse {
+  action: "export" | "delete";
+  reference_id: string;
+  records_deleted: number;
+  exported_data: Record<string, unknown> | null;
 }
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL ?? "";
@@ -178,8 +237,24 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   });
 
   if (!response.ok) {
-    const text = await response.text().catch(() => "");
-    throw new Error(text || `API request failed (${response.status})`);
+    let message = `API request failed (${response.status})`;
+    try {
+      const text = await response.text();
+      if (text) {
+        const parsed = JSON.parse(text) as { detail?: unknown };
+        if (typeof parsed.detail === "string") {
+          message = parsed.detail;
+        } else if (Array.isArray(parsed.detail) && parsed.detail.length > 0) {
+          const first = parsed.detail[0] as { msg?: string };
+          message = first?.msg || text;
+        } else {
+          message = text;
+        }
+      }
+    } catch {
+      // keep fallback message
+    }
+    throw new Error(message);
   }
 
   return response.json() as Promise<T>;
@@ -236,6 +311,7 @@ export function compareBasket(
   stores: StoreId[],
   useLoyaltyPrices: boolean,
   options?: {
+    dbOnly?: boolean;
     clientStoreResults?: Record<string, Partial<Record<StoreId, StoreSearchResult>>>;
     signal?: AbortSignal;
   }
@@ -246,14 +322,39 @@ export function compareBasket(
       items,
       stores,
       use_loyalty_prices: useLoyaltyPrices,
+      db_only: options?.dbOnly ?? false,
       client_store_results: options?.clientStoreResults ?? {},
     }),
     signal: options?.signal,
   });
 }
 
-export function clearServerCache(): Promise<{ cleared_entries: number }> {
-  return requestJson<{ cleared_entries: number }>("/api/cache", {
-    method: "DELETE",
+export function submitContactForm(
+  payload: ContactSubmissionPayload
+): Promise<ContactSubmissionResponse> {
+  return requestJson<ContactSubmissionResponse>("/api/contact", {
+    method: "POST",
+    body: JSON.stringify(payload),
   });
+}
+
+export function submitPrivacyRequest(
+  payload: PrivacyRequestPayload
+): Promise<PrivacyRequestResponse> {
+  return requestJson<PrivacyRequestResponse>("/api/privacy-request", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function submitSelfServicePrivacy(
+  payload: SelfServicePrivacyPayload
+): Promise<SelfServicePrivacyResponse> {
+  return requestJson<SelfServicePrivacyResponse>(
+    "/api/privacy-request/self-service",
+    {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }
+  );
 }

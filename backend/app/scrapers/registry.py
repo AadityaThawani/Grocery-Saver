@@ -5,6 +5,7 @@ import json
 from datetime import datetime, timezone
 from typing import Iterable, Literal
 
+import app.config as app_config
 from app.cache import SQLiteCache, cache as default_cache
 from app.models import ALL_STORES, ScrapedProduct, StoreId, StoreSearchResult
 from app.normalizer import (
@@ -28,6 +29,25 @@ SCRAPERS: dict[StoreId, BaseScraper] = {
     "aldi": AldiScraper(),
     "ocado": OcadoScraper(),
 }
+
+_MAX_INFLIGHT_LOCKS = 2000
+_INFLIGHT_LOCKS: dict[tuple[StoreId, str], asyncio.Lock] = {}
+
+
+def _get_inflight_lock(store: StoreId, query_norm: str) -> asyncio.Lock:
+    key = (store, query_norm)
+    lock = _INFLIGHT_LOCKS.get(key)
+    if lock is not None:
+        return lock
+
+    if len(_INFLIGHT_LOCKS) >= _MAX_INFLIGHT_LOCKS:
+        unlocked = [k for k, lk in _INFLIGHT_LOCKS.items() if not lk.locked()]
+        for k in unlocked[: len(_INFLIGHT_LOCKS) // 2 or 1]:
+            del _INFLIGHT_LOCKS[k]
+
+    lock = asyncio.Lock()
+    _INFLIGHT_LOCKS[key] = lock
+    return lock
 
 
 def parse_raw_store_payload(
@@ -69,8 +89,16 @@ def parse_raw_store_payload(
                 fetched_at=now,
             )
 
-        enriched = [enrich_product_unit_price(p) for p in products]
+        allow_images = app_config.settings.allow_external_product_images
+        enriched = []
+        for p in products:
+            item = enrich_product_unit_price(p)
+            if not allow_images:
+                item = item.model_copy(update={"image_url": None})
+            enriched.append(item)
+
         ranked = rank_products_for_query(normalized_query, enriched)[:limit]
+        ranked = cache_backend.enrich_products(ranked, overwrite_price_from_db=False)
         result = StoreSearchResult(
             store=store,
             status="live",
@@ -80,6 +108,8 @@ def parse_raw_store_payload(
         )
         if cache_result and ranked:
             cache_backend.set(store, normalized_query, result)
+            updated = cache_backend.enrich_products(ranked, overwrite_price_from_db=False)
+            result = result.model_copy(update={"products": updated})
         return result
     except json.JSONDecodeError:
         return StoreSearchResult(
@@ -106,25 +136,81 @@ async def search_store(
     query: str,
     limit: int = 10,
     bypass_cache: bool = False,
+    db_only: bool = False,
     cache_backend: SQLiteCache = default_cache,
 ) -> StoreSearchResult:
     normalized_query = strip_store_branding(query)
+    cache_key = " ".join(normalized_query.strip().lower().split())
+
+    if db_only:
+        stored = cache_backend.get(store, normalized_query, allow_stale=True)
+        if stored is not None:
+            ranked = rank_products_for_query(normalized_query, stored.products)
+            return stored.model_copy(update={"products": ranked[:limit]})
+        return StoreSearchResult(
+            store=store,
+            status="cached",
+            source="cache",
+            message="Not yet stored in shared database.",
+            products=[],
+        )
 
     if not bypass_cache:
-        cached = cache_backend.get(store, normalized_query)
+        cached = cache_backend.get(store, normalized_query, allow_stale=False)
         if cached is not None:
             ranked = rank_products_for_query(normalized_query, cached.products)
             return cached.model_copy(update={"products": ranked[:limit]})
 
-    scraper = SCRAPERS[store]
-    result = await scraper.search(normalized_query, limit=limit)
+    lock = _get_inflight_lock(store, cache_key)
+    async with lock:
+        if not bypass_cache:
+            cached = cache_backend.get(store, normalized_query, allow_stale=False)
+            if cached is not None:
+                ranked = rank_products_for_query(normalized_query, cached.products)
+                return cached.model_copy(update={"products": ranked[:limit]})
 
-    if result.status == "live" and result.products:
-        ranked = rank_products_for_query(normalized_query, result.products)
-        result = result.model_copy(update={"products": ranked[:limit]})
-        cache_backend.set(store, normalized_query, result)
+        if not app_config.settings.scraping_enabled or not cache_backend.consume_upstream_quota(
+            app_config.settings.max_upstream_calls_per_day
+        ):
+            stale = cache_backend.get(store, normalized_query, allow_stale=True)
+            if stale is not None:
+                ranked = rank_products_for_query(normalized_query, stale.products)
+                return stale.model_copy(
+                    update={
+                        "products": ranked[:limit],
+                        "message": "Showing last saved price (upstream refresh paused or daily cap reached).",
+                    }
+                )
+            return StoreSearchResult(
+                store=store,
+                status="blocked",
+                source="server",
+                message="Upstream refresh paused (kill switch or daily cap reached).",
+                products=[],
+            )
 
-    return result
+        scraper = SCRAPERS[store]
+        result = await scraper.search(normalized_query, limit=limit)
+
+        if result.status == "live" and result.products:
+            ranked = rank_products_for_query(normalized_query, result.products)
+            trimmed = result.model_copy(update={"products": ranked[:limit]})
+            cache_backend.set(store, normalized_query, trimmed)
+            enriched = cache_backend.enrich_products(
+                trimmed.products, overwrite_price_from_db=False
+            )
+            return trimmed.model_copy(update={"products": enriched})
+
+        stale = cache_backend.get(store, normalized_query, allow_stale=True)
+        if stale is not None:
+            ranked = rank_products_for_query(normalized_query, stale.products)
+            return stale.model_copy(
+                update={
+                    "products": ranked[:limit],
+                    "message": f"Showing last saved price ({result.message})",
+                }
+            )
+        return result
 
 
 async def search_all_stores(
@@ -132,6 +218,7 @@ async def search_all_stores(
     stores: Iterable[StoreId] | None = None,
     limit: int = 8,
     bypass_cache: bool = False,
+    db_only: bool = False,
     cache_backend: SQLiteCache = default_cache,
 ) -> tuple[dict[StoreId, StoreSearchResult], list[ScrapedProduct]]:
     target_stores: list[StoreId] = list(stores) if stores is not None else list(ALL_STORES)
@@ -141,6 +228,7 @@ async def search_all_stores(
             query=query,
             limit=limit,
             bypass_cache=bypass_cache,
+            db_only=db_only,
             cache_backend=cache_backend,
         )
         for s in target_stores

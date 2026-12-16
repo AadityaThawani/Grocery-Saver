@@ -27,18 +27,18 @@ const UserIpSetupDialog = ({
           type="button"
           className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border transition-colors ${
             isConnected
-              ? "bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100/70"
+              ? "bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100/70"
               : "bg-secondary/70 text-foreground border-border hover:bg-secondary"
           }`}
         >
           {isConnected ? (
             <>
-              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-700 dark:text-emerald-400" aria-hidden="true" />
               <span>Your IP: All 6 Stores</span>
             </>
           ) : (
             <>
-              <Puzzle className="h-3.5 w-3.5 text-primary" />
+              <Puzzle className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
               <span>Your IP: Lidl only · Enable All 6</span>
             </>
           )}
@@ -48,7 +48,7 @@ const UserIpSetupDialog = ({
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2">
-            <Globe className="h-5 w-5 text-primary" />
+            <Globe className="h-5 w-5 text-primary" aria-hidden="true" />
             Fetch Prices From Your Own IP
           </DialogTitle>
           <DialogDescription>
@@ -88,9 +88,9 @@ const UserIpSetupDialog = ({
 
           {!isConnected && (
             <div className="space-y-2">
-              <h4 className="font-semibold text-foreground">
+              <h3 className="font-semibold text-foreground">
                 Install in 30 seconds (Chrome, Edge, Brave, Arc)
-              </h4>
+              </h3>
               <ol className="list-decimal list-inside space-y-1.5 text-xs text-muted-foreground leading-relaxed">
                 <li>
                   Open{" "}
@@ -115,7 +115,7 @@ const UserIpSetupDialog = ({
           )}
 
           <div className="flex items-start gap-2 rounded-xl bg-secondary/40 border border-border/70 p-3 text-xs text-muted-foreground">
-            <ShieldCheck className="h-4 w-4 text-primary shrink-0 mt-0.5" />
+            <ShieldCheck className="h-4 w-4 text-primary shrink-0 mt-0.5" aria-hidden="true" />
             <span>
               <strong>Privacy-first:</strong> The extension only declares permissions for
               the 6 supermarket domains and sends{" "}
