@@ -11,11 +11,18 @@ def _parse_cooldown_seconds() -> int:
     return max(300, int(raw))
 
 
+def _default_cache_db_path() -> Path:
+    explicit = os.getenv("GROCERY_CACHE_DB")
+    if explicit:
+        return Path(explicit)
+    if os.getenv("VERCEL"):
+        return Path("/tmp/grocery_saver_cache.db")
+    return Path(__file__).resolve().parent.parent / "cache.db"
+
+
 @dataclass(frozen=True)
 class Settings:
-    cache_db_path: Path = Path(
-        os.getenv("GROCERY_CACHE_DB", str(Path(__file__).resolve().parent.parent / "cache.db"))
-    )
+    cache_db_path: Path = _default_cache_db_path()
     refresh_cooldown_seconds: int = _parse_cooldown_seconds()
     cache_ttl_seconds: int = _parse_cooldown_seconds()
     request_timeout_seconds: float = min(20.0, max(2.0, float(os.getenv("SCRAPER_TIMEOUT", "12.0"))))
