@@ -11,8 +11,62 @@ from pathlib import Path
 from typing import Any
 
 import app.config as app_config
-from app.models import ScrapedProduct, StoreId, StoreSearchResult
+from app.models import FeatureVoteItem, ScrapedProduct, StoreId, StoreSearchResult
 from app.security import hash_identifier
+
+ROADMAP_FEATURES: tuple[dict[str, str], ...] = (
+    {
+        "id": "tier2-auto-trolley",
+        "title": "Auto-Fill Supermarket Trolley (Companion Extension)",
+        "description": "Automatically add your matched basket items directly into Sainsbury's, Tesco, Waitrose, or Ocado trolleys while logged in.",
+        "category": "Shopping",
+        "status": "planned",
+    },
+    {
+        "id": "more-supermarkets",
+        "title": "More UK Supermarkets (Asda, Morrisons, M&S, Co-op)",
+        "description": "Expand comparison coverage beyond the current 6 retailers.",
+        "category": "Coverage",
+        "status": "planned",
+    },
+    {
+        "id": "price-drop-alerts",
+        "title": "Price-Drop Alerts & Historical Price Charts",
+        "description": "Track item prices over time and get notified when staples drop in price.",
+        "category": "Insights",
+        "status": "planned",
+    },
+    {
+        "id": "barcode-scanner",
+        "title": "Barcode Scanner for In-Store Price Checks",
+        "description": "Scan product barcodes on your phone while shopping to compare instantly.",
+        "category": "Mobile",
+        "status": "planned",
+    },
+    {
+        "id": "meal-plan-basket",
+        "title": "Weekly Meal Planner to Cheapest Basket",
+        "description": "Pick recipes for the week and auto-build the cheapest combined supermarket list.",
+        "category": "Planning",
+        "status": "planned",
+    },
+    {
+        "id": "loyalty-deals-tracker",
+        "title": "Clubcard & Nectar Weekly Multi-Buy Optimiser",
+        "description": "Factor in 3-for-2, meal deals, and personalised loyalty offers automatically.",
+        "category": "Savings",
+        "status": "planned",
+    },
+    {
+        "id": "shared-household-lists",
+        "title": "Shared Household Shopping Lists",
+        "description": "Sync and collaborate on a live comparison basket with family or housemates.",
+        "category": "Collaboration",
+        "status": "planned",
+    },
+)
+
+_ROADMAP_FEATURE_IDS: frozenset[str] = frozenset(f["id"] for f in ROADMAP_FEATURES)
 
 
 class SQLiteCache:
@@ -155,6 +209,24 @@ class SQLiteCache:
                     )
                     """
                 )
+                conn.execute(
+                    """
+                    CREATE TABLE IF NOT EXISTS feature_votes (
+                        feature_id TEXT PRIMARY KEY,
+                        votes INTEGER NOT NULL DEFAULT 0,
+                        updated_at TEXT NOT NULL
+                    )
+                    """
+                )
+                now_iso = datetime.now(timezone.utc).isoformat()
+                for feat in ROADMAP_FEATURES:
+                    conn.execute(
+                        """
+                        INSERT OR IGNORE INTO feature_votes (feature_id, votes, updated_at)
+                        VALUES (?, 0, ?)
+                        """,
+                        (feat["id"], now_iso),
+                    )
         self._initialized_paths.add(path)
 
     def _connect(self) -> sqlite3.Connection:
@@ -685,5 +757,49 @@ class SQLiteCache:
             "scraping_enabled": app_config.settings.scraping_enabled,
         }
 
+    def list_feature_votes(self) -> list[FeatureVoteItem]:
+        with contextlib.closing(self._connect()) as conn:
+            rows = conn.execute(
+                "SELECT feature_id, votes FROM feature_votes"
+            ).fetchall()
+        counts = {str(row["feature_id"]): int(row["votes"]) for row in rows}
+        items = [
+            FeatureVoteItem(
+                id=feat["id"],
+                title=feat["title"],
+                description=feat["description"],
+                category=feat["category"],
+                status=feat["status"],  # type: ignore[arg-type]
+                votes=counts.get(feat["id"], 0),
+            )
+            for feat in ROADMAP_FEATURES
+        ]
+        # Sort by votes descending while preserving curated seed order on ties
+        items.sort(key=lambda item: item.votes, reverse=True)
+        return items
+
+    def increment_feature_vote(self, feature_id: str) -> int | None:
+        if feature_id not in _ROADMAP_FEATURE_IDS:
+            return None
+        now_iso = datetime.now(timezone.utc).isoformat()
+        with contextlib.closing(self._connect()) as conn:
+            with conn:
+                conn.execute(
+                    """
+                    INSERT INTO feature_votes (feature_id, votes, updated_at)
+                    VALUES (?, 1, ?)
+                    ON CONFLICT(feature_id) DO UPDATE SET
+                        votes = votes + 1,
+                        updated_at = excluded.updated_at
+                    """,
+                    (feature_id, now_iso),
+                )
+                row = conn.execute(
+                    "SELECT votes FROM feature_votes WHERE feature_id = ?",
+                    (feature_id,),
+                ).fetchone()
+                return int(row["votes"]) if row is not None else 1
+
 
 cache = SQLiteCache()
+

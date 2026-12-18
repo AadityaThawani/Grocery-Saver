@@ -20,7 +20,7 @@ DEFAULT_HEADERS = {
         "Chrome/126.0.0.0 Safari/537.36"
     ),
     "Accept-Language": "en-GB,en;q=0.9",
-    "Accept-Encoding": "gzip, deflate, br",
+    "Accept-Encoding": "gzip, deflate",
     "Cache-Control": "no-cache",
 }
 
@@ -31,13 +31,20 @@ class BlockedByRetailerError(RuntimeError):
 
 class BaseScraper(ABC):
     store_id: StoreId
+    use_http2: bool = True
+    follow_redirects: bool = True
 
-    def build_client(self, extra_headers: dict[str, str] | None = None) -> httpx.AsyncClient:
+    def build_client(
+        self,
+        extra_headers: dict[str, str] | None = None,
+        *,
+        follow_redirects: bool | None = None,
+    ) -> httpx.AsyncClient:
         headers = {**DEFAULT_HEADERS, **(extra_headers or {})}
         return httpx.AsyncClient(
-            http2=True,
+            http2=self.use_http2,
             timeout=app_config.settings.request_timeout_seconds,
-            follow_redirects=True,
+            follow_redirects=self.follow_redirects if follow_redirects is None else follow_redirects,
             headers=headers,
             proxy=app_config.settings.proxy_url,
         )

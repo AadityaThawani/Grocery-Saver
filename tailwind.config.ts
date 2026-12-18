@@ -22,6 +22,8 @@ export default {
 		extend: {
 			fontFamily: {
 				sans: ['Inter', '-apple-system', 'BlinkMacSystemFont', 'Segoe UI', 'Roboto', 'sans-serif'],
+				display: ['Fraunces', '"Plus Jakarta Sans"', 'Georgia', 'serif'],
+				ui: ['"Plus Jakarta Sans"', 'Inter', 'sans-serif'],
 			},
 			colors: {
 				border: 'hsl(var(--border))',
@@ -29,9 +31,18 @@ export default {
 				ring: 'hsl(var(--ring))',
 				background: 'hsl(var(--background))',
 				foreground: 'hsl(var(--foreground))',
+				cream: 'hsl(var(--cream))',
+				linen: 'hsl(var(--linen))',
+				terracotta: {
+					DEFAULT: 'hsl(var(--terracotta))',
+					hover: 'hsl(var(--terracotta-hover))',
+					soft: 'hsl(var(--terracotta-soft))',
+					deep: 'hsl(var(--terracotta-deep))',
+				},
 				primary: {
 					DEFAULT: 'hsl(var(--primary))',
-					foreground: 'hsl(var(--primary-foreground))'
+					foreground: 'hsl(var(--primary-foreground))',
+					soft: 'hsl(var(--primary-soft))',
 				},
 				secondary: {
 					DEFAULT: 'hsl(var(--secondary))',

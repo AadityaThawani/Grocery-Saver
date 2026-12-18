@@ -21,11 +21,12 @@ _EMAIL_RE = re.compile(
 
 CSP_POLICY = (
     "default-src 'self'; "
-    "script-src 'self'; "
+    "script-src 'self' 'wasm-unsafe-eval'; "
+    "worker-src 'self' blob:; "
     "style-src 'self' 'unsafe-inline'; "
-    "img-src 'self' data:; "
+    "img-src 'self' data: blob:; "
     "font-src 'self' data:; "
-    "connect-src 'self' https://www.lidl.co.uk; "
+    "connect-src 'self' https://www.lidl.co.uk https://generativelanguage.googleapis.com; "
     "frame-ancestors 'none'; "
     "base-uri 'self'; "
     "form-action 'self'"
@@ -139,7 +140,7 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         response.headers.setdefault("Referrer-Policy", "strict-origin-when-cross-origin")
         response.headers.setdefault(
             "Permissions-Policy",
-            "camera=(), microphone=(), geolocation=(), payment=()",
+            "camera=(self), microphone=(), geolocation=(), payment=()",
         )
         response.headers.setdefault(
             "Strict-Transport-Security",

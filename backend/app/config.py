@@ -25,7 +25,7 @@ class Settings:
     cache_db_path: Path = _default_cache_db_path()
     refresh_cooldown_seconds: int = _parse_cooldown_seconds()
     cache_ttl_seconds: int = _parse_cooldown_seconds()
-    request_timeout_seconds: float = min(20.0, max(2.0, float(os.getenv("SCRAPER_TIMEOUT", "12.0"))))
+    request_timeout_seconds: float = min(20.0, max(2.0, float(os.getenv("SCRAPER_TIMEOUT", "7.0"))))
     max_upstream_calls_per_day: int = max(0, min(5000, int(os.getenv("MAX_UPSTREAM_CALLS_PER_DAY", "500"))))
     scraping_enabled: bool = os.getenv("SCRAPING_ENABLED", "true").lower() == "true"
     allow_external_product_images: bool = (
@@ -36,6 +36,7 @@ class Settings:
     proxy_url: str | None = os.getenv("SCRAPER_PROXY_URL") or os.getenv("HTTPS_PROXY") or None
     rate_limit_api_per_min: int = max(1, int(os.getenv("RATE_LIMIT_API_PER_MIN", "30")))
     rate_limit_forms_per_hour: int = max(1, int(os.getenv("RATE_LIMIT_FORMS_PER_HOUR", "5")))
+    rate_limit_votes_per_hour: int = max(1, int(os.getenv("RATE_LIMIT_VOTES_PER_HOUR", "30")))
     cors_origins: tuple[str, ...] = tuple(
         origin.strip()
         for origin in os.getenv(

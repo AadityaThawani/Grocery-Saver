@@ -13,7 +13,12 @@ class LidlScraper(BaseScraper):
     @classmethod
     def parse_response(cls, payload: dict[str, Any]) -> list[ScrapedProduct]:
         products: list[ScrapedProduct] = []
-        for item in payload.get("items", []):
+        raw_items = payload.get("items")
+        if not isinstance(raw_items, list):
+            return products
+        for item in raw_items:
+            if not isinstance(item, dict):
+                continue
             gridbox = item.get("gridbox") or {}
             data = gridbox.get("data") or {}
             price_obj = data.get("price") or {}
@@ -86,7 +91,18 @@ class LidlScraper(BaseScraper):
             "Accept": "application/json, text/plain, */*",
             "Referer": "https://www.lidl.co.uk/",
         }
-        async with self.build_client(headers) as client:
+        async with self.build_client(headers, follow_redirects=False) as client:
             response = await client.get(self.SEARCH_URL, params=params)
+            if 300 <= response.status_code < 400:
+                return []
             self.check_response_status(response, "Lidl")
-            return self.parse_response(response.json())[:limit]
+            content_type = (response.headers.get("content-type") or "").lower()
+            if "json" not in content_type:
+                return []
+            try:
+                payload = response.json()
+            except (ValueError, UnicodeDecodeError):
+                return []
+            if not isinstance(payload, dict):
+                return []
+            return self.parse_response(payload)[:limit]

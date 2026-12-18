@@ -204,10 +204,11 @@ async def search_store(
         stale = cache_backend.get(store, normalized_query, allow_stale=True)
         if stale is not None:
             ranked = rank_products_for_query(normalized_query, stale.products)
+            reason = result.message or "no live matches"
             return stale.model_copy(
                 update={
                     "products": ranked[:limit],
-                    "message": f"Showing last saved price ({result.message})",
+                    "message": f"Showing last saved price ({reason})",
                 }
             )
         return result

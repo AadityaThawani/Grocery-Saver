@@ -9,6 +9,7 @@ from app.scrapers.base import BaseScraper, safe_float
 
 class WaitroseScraper(BaseScraper):
     store_id: StoreId = "waitrose"
+    use_http2: bool = False
     SEARCH_URL = (
         "https://www.waitrose.com/api/content-prod/v2/cms/publish/productcontent/search/-1"
     )
@@ -44,7 +45,14 @@ class WaitroseScraper(BaseScraper):
                     loyalty_price = promo_price
                     loyalty_label = "MyWaitrose"
 
-            unit_price_display = prod.get("displayPriceEstimated") or prod.get("pricePerUnit")
+            raw_unit_price = prod.get("pricePerUnit")
+            if not (isinstance(raw_unit_price, str) and raw_unit_price.strip()):
+                raw_unit_price = prod.get("displayPriceScaled")
+            unit_price_display = (
+                raw_unit_price.strip()
+                if isinstance(raw_unit_price, str) and raw_unit_price.strip()
+                else None
+            )
             size_text = prod.get("size") or None
             product_id = str(prod.get("id") or prod.get("lineNumber") or name)
             thumbnail = prod.get("thumbnail")
@@ -89,6 +97,7 @@ class WaitroseScraper(BaseScraper):
         }
         headers = {
             "Accept": "application/json",
+            "Authorization": "Bearer unauthenticated",
             "Content-Type": "application/json",
             "Origin": "https://www.waitrose.com",
             "Referer": f"https://www.waitrose.com/ecom/shop/search?searchTerm={quote(query)}",

@@ -12,11 +12,13 @@ import {
 interface UserIpSetupDialogProps {
   extensionVersion: string | null;
   onRecheck: () => void;
+  triggerLabel?: string;
 }
 
 const UserIpSetupDialog = ({
   extensionVersion,
   onRecheck,
+  triggerLabel,
 }: UserIpSetupDialogProps) => {
   const isConnected = Boolean(extensionVersion);
 
@@ -27,31 +29,31 @@ const UserIpSetupDialog = ({
           type="button"
           className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-medium border transition-colors ${
             isConnected
-              ? "bg-emerald-50 dark:bg-emerald-950/40 text-emerald-800 dark:text-emerald-300 border-emerald-200 dark:border-emerald-800 hover:bg-emerald-100/70"
-              : "bg-secondary/70 text-foreground border-border hover:bg-secondary"
+              ? "bg-primary-soft text-primary border-primary/25 hover:bg-primary/15"
+              : "bg-terracotta-soft text-terracotta-deep border-terracotta/25 hover:bg-terracotta/15"
           }`}
         >
           {isConnected ? (
             <>
-              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-700 dark:text-emerald-400" aria-hidden="true" />
-              <span>Your IP: All 6 Stores</span>
+              <CheckCircle2 className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
+              <span>{triggerLabel ?? "Your IP: All 6 Stores"}</span>
             </>
           ) : (
             <>
-              <Puzzle className="h-3.5 w-3.5 text-primary" aria-hidden="true" />
-              <span>Your IP: Lidl only · Enable All 6</span>
+              <Puzzle className="h-3.5 w-3.5 text-terracotta" aria-hidden="true" />
+              <span>{triggerLabel ?? "Enable All 6 Stores"}</span>
             </>
           )}
         </button>
       </DialogTrigger>
 
-      <DialogContent className="sm:max-w-lg">
+      <DialogContent className="sm:max-w-lg bg-card border-border rounded-2xl">
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2">
+          <DialogTitle className="font-display text-xl flex items-center gap-2 text-foreground">
             <Globe className="h-5 w-5 text-primary" aria-hidden="true" />
             Fetch Prices From Your Own IP
           </DialogTitle>
-          <DialogDescription>
+          <DialogDescription className="text-muted-foreground">
             Distribute requests across each user&apos;s own browser IP so no central
             server IP gets rate-limited or blocked by supermarket WAFs.
           </DialogDescription>
@@ -61,8 +63,8 @@ const UserIpSetupDialog = ({
           <div
             className={`rounded-xl p-3.5 border ${
               isConnected
-                ? "bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800"
-                : "bg-secondary/50 border-border"
+                ? "bg-primary-soft/70 border-primary/25"
+                : "bg-cream border-border"
             }`}
           >
             <div className="flex items-center justify-between gap-2">
@@ -70,10 +72,10 @@ const UserIpSetupDialog = ({
                 Companion Extension Status
               </span>
               <span
-                className={`text-xs font-medium px-2 py-0.5 rounded-full ${
+                className={`text-xs font-medium px-2.5 py-0.5 rounded-full ${
                   isConnected
-                    ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-900 dark:text-emerald-200"
-                    : "bg-amber-100 text-amber-800 dark:bg-amber-900 dark:text-amber-200"
+                    ? "bg-primary text-primary-foreground"
+                    : "bg-terracotta-soft text-terracotta-deep border border-terracotta/25"
                 }`}
               >
                 {isConnected ? `Connected (v${extensionVersion})` : "Not Installed"}
@@ -82,7 +84,7 @@ const UserIpSetupDialog = ({
             <p className="text-xs text-muted-foreground mt-1.5 leading-relaxed">
               {isConnected
                 ? "All 6 stores (Sainsbury's, Waitrose, Tesco, Lidl, Aldi, Ocado) are fetched directly from your browser IP and parsed by the backend."
-                : "Lidl allows CORS so it already fetches directly from your browser IP. Standard browsers block cross-origin reads from Sainsbury's, Waitrose, Tesco, Aldi, and Ocado unless the companion extension is loaded."}
+                : "Waitrose and Lidl work out-of-the-box on the web. Sainsbury's, Tesco, Aldi, and Ocado block cloud datacenter IPs — installing our free Companion Extension lets your desktop browser fetch all 6 stores directly from your residential IP."}
             </p>
           </div>
 
@@ -94,7 +96,7 @@ const UserIpSetupDialog = ({
               <ol className="list-decimal list-inside space-y-1.5 text-xs text-muted-foreground leading-relaxed">
                 <li>
                   Open{" "}
-                  <code className="px-1.5 py-0.5 rounded bg-secondary text-foreground">
+                  <code className="px-1.5 py-0.5 rounded bg-linen text-foreground">
                     chrome://extensions
                   </code>{" "}
                   in a new tab.
@@ -104,7 +106,7 @@ const UserIpSetupDialog = ({
                 </li>
                 <li>
                   Click <strong>Load unpacked</strong> and choose the{" "}
-                  <code className="px-1.5 py-0.5 rounded bg-secondary text-foreground">
+                  <code className="px-1.5 py-0.5 rounded bg-linen text-foreground">
                     extension/
                   </code>{" "}
                   folder inside this repository.
@@ -114,12 +116,12 @@ const UserIpSetupDialog = ({
             </div>
           )}
 
-          <div className="flex items-start gap-2 rounded-xl bg-secondary/40 border border-border/70 p-3 text-xs text-muted-foreground">
+          <div className="flex items-start gap-2 rounded-xl bg-linen/70 border border-border/70 p-3 text-xs text-muted-foreground">
             <ShieldCheck className="h-4 w-4 text-primary shrink-0 mt-0.5" aria-hidden="true" />
             <span>
               <strong>Privacy-first:</strong> The extension only declares permissions for
               the 6 supermarket domains and sends{" "}
-              <code className="px-1 py-0.5 rounded bg-background text-foreground">
+              <code className="px-1 py-0.5 rounded bg-card text-foreground">
                 credentials: &quot;omit&quot;
               </code>{" "}
               so your personal supermarket cookies are never included.

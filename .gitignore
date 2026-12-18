@@ -12,6 +12,7 @@ dist
 dist-ssr
 *.local
 .vercel
+.agents/
 
 # Python / FastAPI backend
 __pycache__/
@@ -32,3 +33,4 @@ backend/cache.db-journal
 *.njsproj
 *.sln
 *.sw?
+.env*

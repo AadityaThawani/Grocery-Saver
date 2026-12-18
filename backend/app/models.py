@@ -231,3 +231,23 @@ class SelfServicePrivacyResponse(BaseModel):
     reference_id: str
     records_deleted: int = 0
     exported_data: dict[str, object] | None = None
+
+
+class FeatureVoteItem(BaseModel):
+    id: str
+    title: str
+    description: str
+    category: str
+    status: Literal["planned", "in_progress", "shipped"] = "planned"
+    votes: int = Field(ge=0)
+
+
+class FeatureVotesResponse(BaseModel):
+    items: list[FeatureVoteItem]
+
+
+class CastVoteResponse(BaseModel):
+    id: str
+    votes: int = Field(ge=0)
+    status: Literal["ok"] = "ok"
+

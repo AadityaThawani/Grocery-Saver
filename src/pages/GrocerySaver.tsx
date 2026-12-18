@@ -4,6 +4,7 @@ import Footer from "@/components/Footer";
 import ProductInput from "@/components/ProductInput";
 import StoreControlsBar from "@/components/StoreControlsBar";
 import PriceComparisonTable from "@/components/PriceComparisonTable";
+import ReceiptScannerModal from "@/components/ReceiptScannerModal";
 import { useConsent } from "@/components/ConsentContext";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { AlertTriangle } from "lucide-react";
@@ -89,6 +90,8 @@ function countPriceChanges(res: CompareResponse): number {
 const GrocerySaver = () => {
   const { consent, openConsentSettings } = useConsent();
   const [basket, setBasket] = useState<BasketItem[]>(loadSavedBasket);
+  const basketRef = useRef<BasketItem[]>(basket);
+  basketRef.current = basket;
   const [activeStores, setActiveStores] = useState<StoreId[]>(loadSavedStores);
   const [useLoyaltyPrices, setUseLoyaltyPrices] = useState(true);
   const [showUnitPrices, setShowUnitPrices] = useState(true);
@@ -105,13 +108,18 @@ const GrocerySaver = () => {
   const [isSyncing, setIsSyncing] = useState(false);
   const [apiOnline, setApiOnline] = useState<boolean | null>(null);
   const [apiError, setApiError] = useState<string | null>(null);
+  const [receiptModalOpen, setReceiptModalOpen] = useState(false);
   const bgSyncCountRef = useRef(0);
+  const userDisabledUserIpRef = useRef(false);
   const { toast } = useToast();
 
   const checkExtension = useCallback(
     async (notify = false) => {
       const version = await detectCompanionExtension();
       setExtensionVersion(version);
+      if (version && !userDisabledUserIpRef.current) {
+        setUseUserIp(true);
+      }
       if (notify) {
         toast({
           title: version ? "Extension connected" : "Extension not detected",
@@ -128,7 +136,11 @@ const GrocerySaver = () => {
     void checkExtension(false);
     const onReady = (event: Event) => {
       const detail = (event as CustomEvent<{ version?: string }>).detail;
-      setExtensionVersion(detail?.version ?? "detected");
+      const version = detail?.version ?? "detected";
+      setExtensionVersion(version);
+      if (!userDisabledUserIpRef.current) {
+        setUseUserIp(true);
+      }
     };
     window.addEventListener("grocery-saver-extension-ready", onReady);
     return () => window.removeEventListener("grocery-saver-extension-ready", onReady);
@@ -142,9 +154,11 @@ const GrocerySaver = () => {
     } else {
       setSavedOutcode("");
       setFrequentItems([]);
-      setUseUserIp(false);
+      if (!extensionVersion) {
+        setUseUserIp(false);
+      }
     }
-  }, [consent.preferences]);
+  }, [consent.preferences, extensionVersion]);
 
   useEffect(() => {
     const onCleared = () => {
@@ -179,6 +193,7 @@ const GrocerySaver = () => {
   // Optional preference storage: only persist Use My IP when user consented
   const handleToggleUserIp = useCallback(
     (value: boolean) => {
+      userDisabledUserIpRef.current = !value;
       setUseUserIp(value);
       if (consent.preferences) {
         try {
@@ -270,7 +285,7 @@ const GrocerySaver = () => {
     return () => controller.abort();
   }, [basket, activeStores, useLoyaltyPrices, useUserIp, extensionVersion]);
 
-  // Bounded DB-only background cart sync (Rule 21: max 30 iterations per session, 0 upstream scrapes)
+  // Bounded DB-only background cart sync (max 30 iterations per session, 0 upstream scrapes)
   useEffect(() => {
     if (basket.length === 0 || activeStores.length === 0) return;
 
@@ -351,6 +366,77 @@ const GrocerySaver = () => {
       });
     },
     [consent.preferences, toast]
+  );
+
+  // Batch add helper for Receipt Scanner (deduplicates, enforces MAX_BASKET_ITEMS = 30, 1 toast, 1 compare cycle)
+  const handleAddProducts = useCallback(
+    (incoming: Array<{ query: string; quantity: number }>) => {
+      const cleaned = incoming
+        .map((item) => ({
+          query: item.query.trim(),
+          quantity: Math.max(1, Math.min(99, Math.round(item.quantity || 1))),
+        }))
+        .filter((item) => item.query.length > 0);
+
+      if (cleaned.length === 0) return;
+
+      const next = basketRef.current.map((item) => ({ ...item }));
+      let addedCount = 0;
+      let mergedCount = 0;
+      let skippedCap = 0;
+
+      for (const entry of cleaned) {
+        const idx = next.findIndex(
+          (existing) => existing.query.toLowerCase() === entry.query.toLowerCase()
+        );
+        if (idx !== -1) {
+          next[idx] = {
+            ...next[idx],
+            quantity: Math.min(99, next[idx].quantity + entry.quantity),
+          };
+          mergedCount += 1;
+        } else if (next.length < MAX_BASKET_ITEMS) {
+          next.push({
+            id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+            query: entry.query,
+            quantity: entry.quantity,
+            selected_product_ids: {},
+          });
+          addedCount += 1;
+        } else {
+          skippedCap += 1;
+        }
+      }
+
+      basketRef.current = next;
+      setBasket(next);
+
+      if (consent.preferences) {
+        let latestFreq = loadFrequentItems();
+        for (const entry of cleaned.slice(0, 10)) {
+          latestFreq = recordFrequentItem(entry.query);
+        }
+        setFrequentItems(latestFreq.map((f) => f.query));
+      }
+
+      const totalProcessed = addedCount + mergedCount;
+      if (totalProcessed === 0 && skippedCap > 0) {
+        toast({
+          title: `Basket limit reached (${MAX_BASKET_ITEMS} items)`,
+          description: `${skippedCap} receipt ${skippedCap === 1 ? "item was" : "items were"} skipped because your basket is full.`,
+        });
+      } else {
+        const capNote =
+          skippedCap > 0
+            ? ` (${skippedCap} skipped — ${MAX_BASKET_ITEMS}-item basket limit)`
+            : "";
+        toast({
+          title: `Added ${totalProcessed} receipt ${totalProcessed === 1 ? "item" : "items"}`,
+          description: `Comparing your receipt items across ${activeStores.length} UK supermarkets.${capNote}`,
+        });
+      }
+    },
+    [activeStores.length, consent.preferences, toast]
   );
 
   const handleUpdateQuantity = useCallback((itemId: string, delta: number) => {
@@ -480,17 +566,18 @@ const GrocerySaver = () => {
       <main
         id="main-content"
         tabIndex={-1}
-        className="flex-1 container mx-auto px-4 sm:px-6 lg:px-8 py-8 max-w-7xl space-y-6 focus:outline-none"
+        className="flex-1 container mx-auto px-4 sm:px-6 lg:px-8 py-10 sm:py-12 max-w-7xl space-y-6 focus:outline-none"
       >
-        <section className="space-y-2 max-w-3xl">
-          <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-foreground">
+        <section className="space-y-3 max-w-3xl">
+          <h1 className="font-display text-3xl sm:text-5xl font-semibold tracking-tight text-foreground leading-[1.12]">
             Compare UK supermarket prices in one basket.
           </h1>
-          <p className="text-base text-muted-foreground leading-relaxed">
-            Compare shared database and available store prices, loyalty offers, and
-            unit costs across Sainsbury&apos;s, Waitrose, Tesco, Lidl, Aldi, and Ocado.
+          <p className="text-base text-muted-foreground leading-relaxed max-w-2xl">
+            Search everyday staples or scan a supermarket receipt to compare prices,
+            loyalty offers, and unit costs across Sainsbury&apos;s, Waitrose, Tesco,
+            Lidl, Aldi, and Ocado.
             {savedOutcode && (
-              <span className="ml-2 inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-accent text-accent-foreground">
+              <span className="ml-2 inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-primary-soft text-primary">
                 Area: {savedOutcode}
               </span>
             )}
@@ -498,19 +585,20 @@ const GrocerySaver = () => {
         </section>
 
         {apiError && (
-          <Alert variant="destructive">
+          <Alert variant="destructive" className="rounded-2xl">
             <AlertTriangle className="h-4 w-4" aria-hidden="true" />
             <AlertDescription>{apiError}</AlertDescription>
           </Alert>
         )}
 
-        <section aria-label="Add products to basket">
+        <section aria-label="Add products to basket" className="pt-1">
           <ProductInput
             activeStores={activeStores}
             useUserIp={useUserIp}
             hasExtension={Boolean(extensionVersion)}
             frequentItems={frequentItems}
             onAddProduct={handleAddProduct}
+            onOpenReceiptScanner={() => setReceiptModalOpen(true)}
           />
         </section>
 
@@ -551,6 +639,12 @@ const GrocerySaver = () => {
           />
         </section>
       </main>
+
+      <ReceiptScannerModal
+        open={receiptModalOpen}
+        onOpenChange={setReceiptModalOpen}
+        onAddProducts={handleAddProducts}
+      />
 
       <Footer />
     </div>

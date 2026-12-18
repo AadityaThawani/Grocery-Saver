@@ -327,8 +327,13 @@ def test_security_headers_present_on_health():
     assert headers["x-frame-options"] == "DENY"
     assert headers["referrer-policy"] == "strict-origin-when-cross-origin"
     assert "max-age=31536000" in headers["strict-transport-security"]
-    assert "default-src 'self'" in headers["content-security-policy"]
-    assert "camera=()" in headers["permissions-policy"]
+    csp = headers["content-security-policy"]
+    assert "default-src 'self'" in csp
+    assert "script-src 'self' 'wasm-unsafe-eval'" in csp
+    assert "worker-src 'self' blob:" in csp
+    assert "img-src 'self' data: blob:" in csp
+    assert "https://generativelanguage.googleapis.com" in csp
+    assert "camera=(self)" in headers["permissions-policy"]
 
 
 def test_contact_and_uk_gdpr_sar_self_service_flow():

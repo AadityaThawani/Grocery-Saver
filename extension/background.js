@@ -22,6 +22,7 @@ function buildStoreRequest(store, rawQuery, limit = 10) {
         init: {
           method: "GET",
           credentials: "omit",
+          redirect: "manual",
           headers: {
             Accept: "application/json, text/plain, */*",
           },
@@ -56,6 +57,7 @@ function buildStoreRequest(store, rawQuery, limit = 10) {
           credentials: "omit",
           headers: {
             Accept: "application/json",
+            Authorization: "Bearer unauthenticated",
             "Content-Type": "application/json",
           },
           body: JSON.stringify({
@@ -142,8 +144,24 @@ async function handleStoreFetch(message) {
       ...req.init,
       signal: controller.signal,
     });
-    const body = await response.text();
     const contentType = response.headers.get("content-type") || "";
+
+    // Lidl redirects generic category queries (e.g. "bread") with HTTP 301 to an HTML category page.
+    // Return an empty JSON payload so the app treats it as 0 matches instead of a false WAF block.
+    if (
+      message.store === "lidl" &&
+      (response.type === "opaqueredirect" ||
+        (response.status >= 300 && response.status < 400))
+    ) {
+      return {
+        ok: true,
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ items: [] }),
+      };
+    }
+
+    const body = await response.text();
 
     if (response.status === 403 || response.status === 429 || response.status === 202) {
       return {
@@ -161,6 +179,15 @@ async function handleStoreFetch(message) {
         status: response.status,
         contentType,
         error: `${message.store} returned HTTP ${response.status}.`,
+      };
+    }
+
+    if (message.store === "lidl" && !contentType.toLowerCase().includes("json")) {
+      return {
+        ok: true,
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ items: [] }),
       };
     }
 

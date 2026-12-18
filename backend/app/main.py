@@ -15,12 +15,14 @@ from app.cache import cache
 from app.models import (
     ALL_STORES,
     STORE_CATALOG,
+    CastVoteResponse,
     ComparedBasketItem,
     ComparedStoreOffer,
     CompareRequest,
     CompareResponse,
     ContactSubmissionRequest,
     ContactSubmissionResponse,
+    FeatureVotesResponse,
     FetchSource,
     ParseRawRequest,
     PrivacyRequestCreate,
@@ -525,6 +527,26 @@ async def get_admin_inbox(
 ) -> dict[str, list[dict[str, Any]]]:
     _require_admin(request)
     return cache.list_inbox(limit=limit)
+
+
+@app.get("/api/votes", response_model=FeatureVotesResponse)
+async def get_feature_votes() -> FeatureVotesResponse:
+    return FeatureVotesResponse(items=cache.list_feature_votes())
+
+
+@app.post("/api/votes/{feature_id}", response_model=CastVoteResponse)
+async def cast_feature_vote(request: Request, feature_id: str) -> CastVoteResponse:
+    _enforce_rate_limit(
+        request,
+        "votes",
+        app_config.settings.rate_limit_votes_per_hour,
+        3600,
+    )
+    clean_id = sanitize_text(feature_id)
+    updated_votes = cache.increment_feature_vote(clean_id)
+    if updated_votes is None:
+        raise HTTPException(status_code=404, detail="Unknown roadmap feature.")
+    return CastVoteResponse(id=clean_id, votes=updated_votes, status="ok")
 
 
 # --- Serve the built frontend (single-port deployment) ---

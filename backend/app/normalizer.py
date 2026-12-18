@@ -142,10 +142,24 @@ def enrich_product_unit_price(product: ScrapedProduct) -> ScrapedProduct:
     )
 
 
+def _normalize_token(token: str) -> str:
+    if not token.isalpha():
+        return token
+    if len(token) > 4 and token.endswith("ies"):
+        return f"{token[:-3]}y"
+    if len(token) > 4 and token.endswith("oes"):
+        return token[:-2]
+    if len(token) > 4 and token.endswith(("shes", "ches", "xes", "zes", "sses")):
+        return token[:-2]
+    if len(token) > 3 and token.endswith("s") and not token.endswith(("ss", "us", "is")):
+        return token[:-1]
+    return token
+
+
 def _tokenize(text: str) -> set[str]:
     cleaned = strip_store_branding(text).lower()
     tokens = re.findall(r"[a-z0-9]+", cleaned)
-    return {t for t in tokens if len(t) > 1 and t not in STOP_WORDS}
+    return {_normalize_token(t) for t in tokens if len(t) > 1 and t not in STOP_WORDS}
 
 
 def rank_products_for_query(query: str, products: Iterable[ScrapedProduct]) -> list[ScrapedProduct]:
@@ -154,17 +168,21 @@ def rank_products_for_query(query: str, products: Iterable[ScrapedProduct]) -> l
     if not q_tokens:
         return list(products)
 
-    def score(prod: ScrapedProduct) -> tuple[int, float, float]:
+    scored: list[tuple[tuple[int, float, float], ScrapedProduct]] = []
+    for prod in products:
         p_tokens = _tokenize(prod.name)
         if not p_tokens:
-            overlap = 0.0
-        else:
-            intersection = len(q_tokens & p_tokens)
-            # Recall of query tokens weighted higher than precision
-            recall = intersection / len(q_tokens)
-            precision = intersection / len(p_tokens)
-            overlap = 0.75 * recall + 0.25 * precision
+            continue
+        intersection = len(q_tokens & p_tokens)
+        if intersection == 0:
+            continue
+        # Recall of query tokens weighted higher than precision
+        recall = intersection / len(q_tokens)
+        precision = intersection / len(p_tokens)
+        overlap = 0.75 * recall + 0.25 * precision
         # Prefer in-stock, higher overlap, lower price as tie-breaker
-        return (1 if prod.in_stock else 0, round(overlap, 4), -prod.price)
+        key = (1 if prod.in_stock else 0, round(overlap, 4), -prod.price)
+        scored.append((key, prod))
 
-    return sorted(products, key=score, reverse=True)
+    scored.sort(key=lambda pair: pair[0], reverse=True)
+    return [prod for _, prod in scored]

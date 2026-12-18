@@ -184,3 +184,58 @@ def test_compare_uses_client_store_results_without_hitting_backend():
         assert body["best_single_store"] == "lidl"
         assert body["store_summaries"]["lidl"]["source"] == "browser_direct"
         assert body["store_summaries"]["sainsburys"]["source"] == "browser_extension"
+
+
+def test_votes_list_increment_sorting_and_404():
+    initial = client.get("/api/votes")
+    assert initial.status_code == 200
+    items = initial.json()["items"]
+    assert len(items) == 7
+    assert items[0]["id"] == "tier2-auto-trolley"
+    assert all(item["votes"] == 0 for item in items)
+
+    # Cast votes on two features
+    v1 = client.post("/api/votes/price-drop-alerts")
+    assert v1.status_code == 200
+    assert v1.json() == {"id": "price-drop-alerts", "votes": 1, "status": "ok"}
+
+    v2 = client.post("/api/votes/price-drop-alerts")
+    assert v2.status_code == 200
+    assert v2.json() == {"id": "price-drop-alerts", "votes": 2, "status": "ok"}
+
+    v3 = client.post("/api/votes/tier2-auto-trolley")
+    assert v3.status_code == 200
+    assert v3.json() == {"id": "tier2-auto-trolley", "votes": 1, "status": "ok"}
+
+    # Verify persisted counts and descending sort with stable tie order
+    after = client.get("/api/votes")
+    assert after.status_code == 200
+    after_items = after.json()["items"]
+    assert after_items[0]["id"] == "price-drop-alerts"
+    assert after_items[0]["votes"] == 2
+    assert after_items[1]["id"] == "tier2-auto-trolley"
+    assert after_items[1]["votes"] == 1
+    assert after_items[2]["id"] == "more-supermarkets"
+    assert after_items[2]["votes"] == 0
+
+    # Unknown feature returns 404 without echoing arbitrary path input
+    missing = client.post("/api/votes/nonexistent-feature")
+    assert missing.status_code == 404
+    assert missing.json()["detail"] == "Unknown roadmap feature."
+
+
+def test_votes_rate_limit_enforced(monkeypatch):
+    from dataclasses import replace
+    import app.config as app_config
+
+    monkeypatch.setattr(
+        app_config,
+        "settings",
+        replace(app_config.settings, rate_limit_votes_per_hour=2),
+    )
+    assert client.post("/api/votes/tier2-auto-trolley").status_code == 200
+    assert client.post("/api/votes/more-supermarkets").status_code == 200
+    limited = client.post("/api/votes/barcode-scanner")
+    assert limited.status_code == 429
+    assert int(limited.headers["Retry-After"]) >= 1
+

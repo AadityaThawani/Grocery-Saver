@@ -1,6 +1,6 @@
 // Content script bridge between the Grocery Saver web app and the extension service worker.
 
-const EXTENSION_VERSION = "2.1.0";
+const EXTENSION_VERSION = "2.2.0";
 const ALLOWED_STORES = new Set([
   "sainsburys",
   "waitrose",

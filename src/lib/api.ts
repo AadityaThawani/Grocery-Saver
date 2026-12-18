@@ -358,3 +358,38 @@ export function submitSelfServicePrivacy(
     }
   );
 }
+
+export interface FeatureVoteItem {
+  id: string;
+  title: string;
+  description: string;
+  category: string;
+  status: string;
+  votes: number;
+}
+
+export interface FeatureVotesResponse {
+  items: FeatureVoteItem[];
+}
+
+export interface CastVoteResponse {
+  id: string;
+  votes: number;
+  status: string;
+}
+
+export function fetchFeatureVotes(
+  signal?: AbortSignal
+): Promise<FeatureVotesResponse> {
+  return requestJson<FeatureVotesResponse>("/api/votes", { signal });
+}
+
+export function castFeatureVote(featureId: string): Promise<CastVoteResponse> {
+  return requestJson<CastVoteResponse>(
+    `/api/votes/${encodeURIComponent(featureId)}`,
+    {
+      method: "POST",
+    }
+  );
+}
+

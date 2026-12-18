@@ -61,3 +61,101 @@ def test_rank_products_prefers_relevant_in_stock():
     )
     ranked = rank_products_for_query("semi skimmed milk", [p1, p2])
     assert ranked[0].store_product_id == "2"
+
+
+def test_rank_products_filters_zero_overlap_junk():
+    carrots = ScrapedProduct(
+        store="lidl",
+        store_product_id="c1",
+        name="Carrots",
+        price=0.05,
+        product_url="https://www.lidl.co.uk/p/c1",
+    )
+    brie = ScrapedProduct(
+        store="lidl",
+        store_product_id="b1",
+        name="CHEF SELECT PARTY 10 Brie And Cranberry Bites",
+        price=1.99,
+        product_url="https://www.lidl.co.uk/p/b1",
+    )
+    eggs = ScrapedProduct(
+        store="waitrose",
+        store_product_id="e1",
+        name="No.1 Longstock Gold Free Range Eggs 6s",
+        price=2.90,
+        product_url="https://www.waitrose.com/ecom/products/e1",
+    )
+
+    assert rank_products_for_query("bananas", [carrots, brie]) == []
+    egg_matches = rank_products_for_query("eggs", [carrots, brie, eggs])
+    assert [p.store_product_id for p in egg_matches] == ["e1"]
+
+
+def test_rank_products_keeps_items_when_query_tokens_empty():
+    item = ScrapedProduct(
+        store="waitrose",
+        store_product_id="w1",
+        name="Waitrose Bread",
+        price=1.00,
+        product_url="https://www.waitrose.com/ecom/products/w1",
+    )
+    assert rank_products_for_query("a", [item]) == [item]
+
+
+def test_rank_products_matches_singular_and_plural_uk_staples():
+    cases = [
+        ("egg", "Waitrose FR Mixed Size Eggs British Blacktail"),
+        ("banana", "Waitrose Essential Fairtrade Bananas 5s"),
+        ("bananas", "Organic Banana Single"),
+        ("tomato", "Waitrose Cherry Vine Tomatoes 250g"),
+        ("potato", "Maris Piper Potatoes 2kg"),
+        ("apple", "Waitrose Braeburn Apples 6s"),
+        ("strawberry", "British Strawberries 400g"),
+        ("onion", "Essential Brown Onions 1kg"),
+        ("carrot", "Essential British Carrots 1kg"),
+        ("avocado", "Waitrose Ripe & Ready Avocados 2s"),
+        ("peach", "Waitrose Ripe Peaches 4s"),
+        ("hummus", "Waitrose Classic Hummus 200g"),
+    ]
+    for query, product_name in cases:
+        prod = ScrapedProduct(
+            store="waitrose",
+            store_product_id="p1",
+            name=product_name,
+            price=1.50,
+            product_url="https://www.waitrose.com/ecom/products/p1",
+        )
+        ranked = rank_products_for_query(query, [prod])
+        assert len(ranked) == 1, f"Expected query {query!r} to match {product_name!r}"
+
+
+def test_rank_products_still_drops_zero_overlap_lidl_junk():
+    drill = ScrapedProduct(
+        store="lidl",
+        store_product_id="d1",
+        name="Parkside 20V Cordless Combi Drill",
+        price=39.99,
+        product_url="https://www.lidl.co.uk/p/d1",
+    )
+    brie = ScrapedProduct(
+        store="lidl",
+        store_product_id="b1",
+        name="Brie & Cranberry Bites",
+        price=1.99,
+        product_url="https://www.lidl.co.uk/p/b1",
+    )
+    carrots = ScrapedProduct(
+        store="lidl",
+        store_product_id="c1",
+        name="Carrots",
+        price=0.15,
+        product_url="https://www.lidl.co.uk/p/c1",
+    )
+
+    assert rank_products_for_query("bread", [drill, brie, carrots]) == []
+    assert rank_products_for_query("egg", [drill, brie, carrots]) == []
+    assert rank_products_for_query("eggs", [drill, brie, carrots]) == []
+    assert rank_products_for_query("banana", [drill, brie, carrots]) == []
+    assert rank_products_for_query("bananas", [drill, brie, carrots]) == []
+
+

@@ -13,7 +13,7 @@
       "destination": "/api/index.py"
     },
     {
-      "source": "/((?!api/|assets/|favicon\\.svg|robots\\.txt).*)",
+      "source": "/((?!api/|assets/|tesseract/|favicon\\.svg|robots\\.txt).*)",
       "destination": "/index.html"
     }
   ],
@@ -44,7 +44,7 @@
         },
         {
           "key": "Permissions-Policy",
-          "value": "camera=(), microphone=(), geolocation=(), payment=()"
+          "value": "camera=(self), microphone=(), geolocation=(), payment=()"
         },
         {
           "key": "Strict-Transport-Security",
@@ -52,7 +52,7 @@
         },
         {
           "key": "Content-Security-Policy",
-          "value": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; connect-src 'self' https://www.lidl.co.uk https://*.onrender.com https://*.fly.dev; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+          "value": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' https://www.lidl.co.uk https://generativelanguage.googleapis.com https://*.onrender.com https://*.fly.dev; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
         }
       ]
     }
